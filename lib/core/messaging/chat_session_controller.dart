@@ -4,6 +4,7 @@ import 'dart:math';
 import 'package:flutter/foundation.dart';
 import 'package:offline_connectivity/offline_connectivity.dart';
 
+import '../models/chat_attachment.dart';
 import '../models/chat_message.dart';
 import '../models/message_delivery.dart';
 import '../models/participant.dart';
@@ -209,6 +210,7 @@ class ChatSessionController extends ChangeNotifier {
               (entry) =>
                   entry.mine &&
                   !entry.confirmed &&
+                  entry.message.attachment == null &&
                   entry.message.text == _draft.trim(),
             )
             .firstOrNull;
@@ -248,7 +250,12 @@ class ChatSessionController extends ChangeNotifier {
         ),
       );
     }
-    _outbox.remove(message.id);
+    final outgoing = _outbox.remove(message.id);
+    if (outgoing != null &&
+        outgoing.failure != null &&
+        outgoing.failure == sendError) {
+      sendError = null;
+    }
     if (!_history.any((m) => m.id == message.id)) {
       final index = message.sequence == 0
           ? -1
@@ -258,9 +265,7 @@ class ChatSessionController extends ChangeNotifier {
       } else {
         _history.insert(index, message);
       }
-      if (_history.length > TcpMessageTransport.historyLimit) {
-        _history.removeAt(0);
-      }
+      trimChatHistory(_history, TcpMessageTransport.historyLimit);
     }
     final request = _draftRequest;
     if (request != null && '${request.senderId}:${request.id}' == message.id) {
@@ -505,6 +510,34 @@ class ChatSessionController extends ChangeNotifier {
     await _attempt(id, entry);
   }
 
+  bool queueAttachment(ChatAttachment attachment) {
+    if (sending || status != ChatStatus.ready || sessionEnded) return false;
+    if (!transport.supportsMedia) {
+      sendError = 'This group host does not support attachments.';
+      _changed();
+      return false;
+    }
+    final pendingBytes = _outbox.values.fold<int>(
+      attachment.bytes.length,
+      (total, entry) => total + (entry.message.attachment?.bytes.length ?? 0),
+    );
+    if (_outbox.length >= 50 ||
+        pendingBytes > ChatAttachment.retainedMediaBytes) {
+      sendError = 'Too many unconfirmed messages. Retry existing messages first.';
+      _changed();
+      return false;
+    }
+    final request = transport.createMessage(
+      attachment.kind.label,
+      attachment: attachment,
+    );
+    final id = '${request.senderId}:${request.id}';
+    final entry = SessionMessage(request, DeliveryState.pending);
+    _outbox[id] = entry;
+    unawaited(_attempt(id, entry));
+    return true;
+  }
+
   Future<void> retryMessage(String id) async {
     final entry = _outbox[id];
     if (entry == null ||
@@ -536,6 +569,7 @@ class ChatSessionController extends ChangeNotifier {
             senderName: entry.message.senderName,
             senderContactId: entry.message.senderContactId,
             text: entry.message.text,
+            attachment: entry.message.attachment,
             sentAt: entry.message.sentAt,
           ),
           mine: true,

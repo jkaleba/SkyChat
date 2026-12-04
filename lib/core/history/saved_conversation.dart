@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import '../models/chat_attachment.dart';
 import '../models/chat_message.dart';
 
 class SavedChatMessage {
@@ -29,6 +30,7 @@ class SavedChatMessage {
     'senderName': message.senderName,
     'senderContactId': message.senderContactId,
     'text': message.text,
+    if (message.attachment != null) 'attachment': message.attachment!.toJson(),
     'sentAt': message.sentAt.toUtc().millisecondsSinceEpoch,
     'sequence': message.sequence,
     'mine': mine,
@@ -52,6 +54,7 @@ class SavedChatMessage {
         senderName: historyString(json['senderName'], 32),
         senderContactId: contact == null ? null : historyString(contact, 128),
         text: historyString(json['text'], 2000),
+        attachment: ChatAttachment.fromJson(json['attachment']),
         sentAt: historyDate(json['sentAt']),
         sequence: historyInt(json['sequence']),
       ),
@@ -64,6 +67,8 @@ class SavedChatMessage {
   // A conservative bound for JSON escaping, before allocating encoded payloads.
   int get estimatedBytes =>
       256 +
+      (message.attachment?.encodedLength ?? 0) +
+      6 * (message.attachment?.transcript.length ?? 0) +
       6 *
           (message.id.length +
               message.groupId.length +

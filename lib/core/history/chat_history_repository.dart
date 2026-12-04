@@ -261,10 +261,22 @@ class ChatHistoryRepository extends ChangeNotifier {
       }
       var confirmed = 0;
       var unconfirmed = 0;
+      // Leave room for a full draft, even if the user types it after a large
+      // attachment was saved.
+      var retainedBytes =
+          320 +
+          6 * (previous.id.length + previous.groupId.length + title.length + 2000);
       final retained = messages.reversed
           .where(
-            (message) =>
-                message.confirmed ? ++confirmed <= 500 : ++unconfirmed <= 50,
+            (message) {
+              if (message.confirmed ? ++confirmed > 500 : ++unconfirmed > 50) {
+                return false;
+              }
+              final bytes = message.estimatedBytes;
+              if (retainedBytes + bytes > maxBytes) return false;
+              retainedBytes += bytes;
+              return true;
+            },
           )
           .toList()
           .reversed;

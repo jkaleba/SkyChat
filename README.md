@@ -27,6 +27,13 @@ across app restarts. Open **Groups > Saved conversations** to read or delete
 local history. Rejoining the same running chat restores its draft without
 automatically sending messages or restoring private-group membership.
 
+Android group chats support photos and voice messages up to 20 seconds. Preview
+attachments before sending. In the voice preview, tap **Transcribe in English**
+or type a transcript. Automatic transcription needs Android 13 or later and
+an installed on-device recognizer that accepts recorded audio in English.
+Group members on builds with attachment support can play the recording and
+open its transcript, including from saved conversations.
+
 An [iPhone client prototype](docs/ios-prototype.md) adds NFC contact reading,
 mutual contact confirmation, and NFC invitations to join an Android host over
 ordinary Wi-Fi. It requires macOS/Xcode provisioning and physical iPhone/Android

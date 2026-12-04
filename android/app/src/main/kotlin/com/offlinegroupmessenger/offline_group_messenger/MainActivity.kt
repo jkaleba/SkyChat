@@ -35,6 +35,8 @@ class MainActivity : FlutterActivity() {
 
     private var pendingPermissionResult: MethodChannel.Result? = null
     private var profileChannel: MethodChannel? = null
+    private var mediaChannel: MethodChannel? = null
+    private var chatMedia: ChatMedia? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -42,6 +44,11 @@ class MainActivity : FlutterActivity() {
 
         val appContext = applicationContext
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val media = ChatMedia(this)
+        chatMedia = media
+        mediaChannel = MethodChannel(messenger, "com.skychat/chat_media").also {
+            it.setMethodCallHandler(media::handle)
+        }
         // The engine owns this serial background queue. Preference commits
         // finish before replying, without disk I/O on the Android UI thread.
         profileChannel = MethodChannel(messenger, "com.skychat/profile",
@@ -150,9 +157,23 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun cleanUpFlutterEngine(flutterEngine: FlutterEngine) {
+        mediaChannel?.setMethodCallHandler(null)
+        mediaChannel = null
+        chatMedia?.close()
+        chatMedia = null
         profileChannel?.setMethodCallHandler(null)
         profileChannel = null
         super.cleanUpFlutterEngine(flutterEngine)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == ChatMedia.PICK_IMAGE) chatMedia?.onImageResult(resultCode, data)
+    }
+
+    override fun onStop() {
+        chatMedia?.onStop()
+        super.onStop()
     }
 
     override fun onRequestPermissionsResult(
@@ -161,6 +182,7 @@ class MainActivity : FlutterActivity() {
         grantResults: IntArray
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == ChatMedia.MIC_PERMISSION) chatMedia?.onMicrophonePermission(grantResults)
         if (requestCode == REQ_POST_NOTIFICATIONS) {
             val granted = grantResults.isNotEmpty() &&
                 grantResults[0] == PackageManager.PERMISSION_GRANTED

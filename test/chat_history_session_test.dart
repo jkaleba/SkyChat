@@ -6,6 +6,7 @@ import 'package:offline_connectivity/offline_connectivity.dart';
 import 'package:offline_group_messenger/core/history/chat_history_repository.dart';
 import 'package:offline_group_messenger/core/messaging/chat_session_controller.dart';
 import 'package:offline_group_messenger/core/messaging/tcp_message_transport.dart';
+import 'package:offline_group_messenger/core/models/chat_attachment.dart';
 import 'package:offline_group_messenger/core/models/chat_message.dart';
 
 import 'support/memory_history_storage.dart';
@@ -35,13 +36,15 @@ class ArchiveTransport extends TcpMessageTransport {
   }
 
   @override
-  ChatMessage createMessage(String text) => ChatMessage(
-    id: '1',
-    groupId: currentGroup!,
-    senderId: 'me',
-    text: text.trim(),
-    sentAt: DateTime.utc(2026),
-  );
+  ChatMessage createMessage(String text, {ChatAttachment? attachment}) =>
+      ChatMessage(
+        id: '1',
+        groupId: currentGroup!,
+        senderId: 'me',
+        text: text.trim(),
+        attachment: attachment,
+        sentAt: DateTime.utc(2026),
+      );
 
   @override
   Future<void> send(ChatMessage message) async {

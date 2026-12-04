@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_group_messenger/core/history/chat_history_repository.dart';
 import 'package:offline_group_messenger/core/history/saved_conversation.dart';
+import 'package:offline_group_messenger/core/models/chat_attachment.dart';
 import 'package:offline_group_messenger/core/models/chat_message.dart';
 
 import 'support/memory_history_storage.dart';
@@ -37,6 +38,35 @@ void remember(
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  test('saved messages round-trip attachments and accept old text records', () {
+    SavedChatMessage saved(ChatAttachment? attachment) => SavedChatMessage(
+      message: ChatMessage(
+        id: 'alice:1',
+        groupId: 'group',
+        senderId: 'alice',
+        text: attachment?.kind.label ?? 'Plain text',
+        sentAt: DateTime.utc(2026, 12, 4),
+        sequence: 1,
+        attachment: attachment,
+      ),
+      mine: false,
+      confirmed: true,
+    );
+    final photo = ChatAttachment(
+      AttachmentKind.image,
+      Uint8List.fromList([
+        0xff, 0xd8, // JPEG start
+        0xff, 0xc0, 0, 8, 8, 0, 1, 0, 1, 1, // Frame dimensions
+        0xff, 0xd9, // JPEG end
+      ]),
+    );
+    final image = SavedChatMessage.fromJson(saved(photo).toJson());
+    expect(image.message.attachment!.hasSameContent(photo), isTrue);
+    final text = SavedChatMessage.fromJson(saved(null).toJson()).message;
+    expect(text.text, 'Plain text');
+    expect(text.attachment, isNull);
+  });
+
   final repositories = <ChatHistoryRepository>[];
   ChatHistoryRepository repository(MemoryHistoryStorage storage) {
     final result = ChatHistoryRepository(

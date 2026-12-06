@@ -536,6 +536,15 @@ between clients remain gated. There is one active call per phone, and ending a c
 releases media without removing the Wi-Fi Direct group. Backgrounding ends calls
 and clears verified call presence; foreground return renews it.
 
+When a call ends, the Calls tab shows recent calls. Each phone records its own
+incoming and outgoing outcomes and the duration of connected audio. An incoming
+call that rang and went unanswered is marked missed. Call back uses the same
+verified online contact and group requirements as dialing from Contacts.
+
+Android retains the latest 100 entries in an encrypted, no-backup call history
+file with its own Keystore key. The archive stores call details only and is
+independent of saved conversations. Earlier versions did not record call history.
+
 ## Platform permissions and background behavior
 
 | Requirement | Where it is handled |

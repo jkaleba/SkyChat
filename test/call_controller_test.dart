@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_audio/offline_audio.dart';
 import 'package:offline_group_messenger/core/calling/call_controller.dart';
+import 'package:offline_group_messenger/core/calling/call_history.dart';
 import 'package:offline_group_messenger/core/contacts/contact_repository.dart';
 import 'package:offline_group_messenger/core/messaging/tcp_message_transport.dart';
 import 'tcp_message_transport_test.dart' show until;
@@ -66,16 +67,31 @@ class CallMediaFake extends LocalAudioSession {
   }
 }
 
+class MemoryCallStorage extends CallHistoryStorage {
+  final rows = <Map<String, Object>>[];
+  @override
+  Future<List<RecentCall>> update(List<RecentCall> additions) async {
+    for (final call in additions) {
+      rows.removeWhere((row) => row['id'] == call.id);
+      rows.insert(0, call.toMap());
+    }
+    return rows.map(RecentCall.fromMap).toList();
+  }
+}
+
 void main() {
   late TcpMessageTransport host, client;
   late CallController a, b;
   late CallContactsFake ar, br;
   late List<CallMediaFake> am, bm;
+  late MemoryCallStorage aStorage, bStorage;
   setUp(() async {
     host = TcpMessageTransport();
     client = TcpMessageTransport();
     ar = CallContactsFake('a' * 64, 'b' * 64);
     br = CallContactsFake('b' * 64, 'a' * 64);
+    aStorage = MemoryCallStorage();
+    bStorage = MemoryCallStorage();
     am = [];
     bm = [];
     Future<P2pNetwork> network() async => P2pNetwork(
@@ -87,6 +103,7 @@ void main() {
     a = CallController(
       host,
       contacts: ar,
+      historyStorage: aStorage,
       network: network,
       mediaFactory: (signal, state, error) {
         final media = CallMediaFake(signal, state, error);
@@ -97,6 +114,7 @@ void main() {
     b = CallController(
       client,
       contacts: br,
+      historyStorage: bStorage,
       network: network,
       mediaFactory: (signal, state, error) {
         final media = CallMediaFake(signal, state, error);
@@ -125,8 +143,21 @@ void main() {
       await until(() => a.state == 'active');
       expect(am.single.started, isTrue);
       expect(bm.single.started, isTrue);
+      a.connectedAt = DateTime.now().subtract(const Duration(seconds: 134));
       await a.end('Call ended');
       await until(() => !b.hasCall);
+      final outgoing = a.history.entries.single;
+      final incoming = b.history.entries.single;
+      expect(outgoing.outgoing, isTrue);
+      expect(incoming.outgoing, isFalse);
+      expect(outgoing.id, incoming.id);
+      expect(outgoing.outcome, CallOutcome.completed);
+      expect(outgoing.durationSeconds, greaterThanOrEqualTo(134));
+      final reloaded = CallHistory(aStorage);
+      await reloaded.sync();
+      expect(reloaded.entries.single.toMap(), outgoing.toMap());
+      reloaded.dispose();
+      expect(a.canCallBack(outgoing.contactId), isTrue);
       expect(am.single.closed, isTrue);
       expect(bm.single.closed, isTrue);
       await client.sendText('Chat still works');
@@ -146,9 +177,28 @@ void main() {
     host.sendCall(client.selfId!, 'forged');
     await Future<void>.delayed(const Duration(milliseconds: 80));
     expect(b.hasCall, isFalse);
+    expect(a.history.entries.single.outcome, CallOutcome.declined);
+    expect(b.history.entries.single.outcome, CallOutcome.declined);
     expect(am, isEmpty);
     expect(bm, isEmpty);
   });
+  test(
+    'unanswered incoming call is missed and caller cancellation is recorded once',
+    () async {
+      await a.dial(br.self);
+      await until(() => b.state == 'incoming');
+      await a.end('Cancelled', kind: 'cancel');
+      await until(() => !b.hasCall);
+      await b.end('Closed again', signal: false);
+      expect(a.history.entries.single.outcome, CallOutcome.cancelled);
+      expect(b.history.entries.single.outcome, CallOutcome.missed);
+      br.blocked = true;
+      await b.refreshContacts();
+      expect(b.canCallBack(ar.self), isFalse);
+      expect(b.history.entries.single.name, 'Saved contact');
+    },
+  );
+
   test('cancel during delayed answer cannot start caller microphone', () async {
     br.acceptedGate = Completer<void>();
     await a.dial(br.self);

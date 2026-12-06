@@ -95,7 +95,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             callCapable: defaultTargetPlatform != TargetPlatform.iOS,
           ),
         );
-    _calls = CallController(_chat.transport)..addListener(_callChanged);
+    _calls = CallController(_chat.transport, contacts: widget.contacts)..addListener(_callChanged);
     WidgetsBinding.instance.addObserver(this);
     _chat.addListener(_membershipChanged);
     _incomingMessages = _chat.transport.incoming.listen(_onIncomingMessage);

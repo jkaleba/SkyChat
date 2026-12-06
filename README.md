@@ -48,6 +48,11 @@ The Android [Groups screen](docs/group-entry.md) separates creating a group from
 joining one. Nearby search, QR and supported NFC invitations are on the join
 page; an active group puts opening the chat first.
 
+The [Liquid Glass design and preview guide](design/verification/README.md) maps
+the imported Stitch exports to Flutter screens and includes side-by-side
+verification inputs. Run `flutter run -t tools/ui_preview.dart` for offline
+sample states.
+
 ## Weekly Updates
 
 ### Week 1

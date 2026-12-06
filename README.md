@@ -12,6 +12,16 @@ Pull requests run Android builds/tests and iOS Simulator checks. See
 [required checks and merge protection](docs/github-checks.md) to require successful
 checks before merging into `master` and understand GitHub Actions allowances.
 
+The [next milestone is everyday usability](docs/roadmap.md#next-milestone-everyday-usability).
+To add a contact on updated Android phones, choose **Contacts > Add contact** on
+both phones. Touch the phones until both
+screens show four words, then separate. If the words match in order, choose
+**Words match, save contact**. Each person decides what to save on their phone.
+
+The Android **Calls** tab shows recent incoming, outgoing and missed calls when
+idle. It keeps the latest 100 call entries encrypted on this phone across app
+restarts. **Call back** appears when the saved contact is reachable in the group.
+
 Android keeps [encrypted saved conversations and drafts](docs/chat-history.md)
 across app restarts. Open **Groups > Saved conversations** to read or delete
 local history. Rejoining the same running chat restores its draft without

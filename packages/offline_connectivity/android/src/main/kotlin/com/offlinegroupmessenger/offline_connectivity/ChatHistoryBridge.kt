@@ -1,5 +1,6 @@
 package com.offlinegroupmessenger.offline_connectivity
 
+import com.nimbusds.jose.util.JSONObjectUtils
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
@@ -22,46 +23,68 @@ internal class ChatHistoryBridge(context: Context, messenger: BinaryMessenger) {
     }
     private val channel = MethodChannel(messenger, "com.offlinegroupmessenger/history")
     private val main = Handler(Looper.getMainLooper())
-    private val file = AtomicFile(File(context.noBackupFilesDir, "chat-history-v1.enc"))
-    private val alias = "ogm.chat.history.v1"
+    private val chats = EncryptedHistoryFile(context, "chat-history-v1.enc", "ogm.chat.history.v1")
+    private val calls = EncryptedHistoryFile(context, "call-history-v1.enc", "ogm.call.history.v1")
     @Volatile private var closed = false
 
     init {
         channel.setMethodCallHandler { call, result ->
-            if (call.method !in setOf("read", "write", "clear")) {
+            if (call.method !in setOf("read", "write", "clear", "recentCalls")) {
                 result.notImplemented()
                 return@setMethodCallHandler
             }
             val raw = call.argument<String>("data")
             worker.execute {
                 try {
-                    val value: String? = when (call.method) {
-                        "read" -> read()
+                    val value: Any? = when (call.method) {
+                        "recentCalls" -> updateCalls(requireNotNull(call.argument<List<Map<String, Any>>>("additions")))
+                        "read" -> chats.read()
                         "write" -> {
                             requireNotNull(raw) { "Missing history" }
-                            write(raw)
+                            chats.write(raw)
                             null
                         }
                         else -> {
-                            // This affects saved chats only, not NFC contacts or identity.
-                            file.delete()
-                            check(!hasFile()) { "Could not delete history" }
-                            KeyStore.getInstance("AndroidKeyStore").apply {
-                                load(null)
-                                deleteEntry(alias)
-                            }
+                            chats.clear()
                             null
                         }
                     }
                     main.post { if (!closed) result.success(value) }
                 } catch (_: Exception) {
                     main.post {
-                        if (!closed) result.error("history_storage_failed",
-                            "Saved conversations could not be opened or saved. Retry, or delete saved history to reset it.", null)
+                        if (!closed) {
+                            val message = if (call.method == "recentCalls") "Recent calls could not be loaded or saved."
+                                else "Saved conversations could not be opened or saved. Retry, or delete saved history to reset it."
+                            result.error("history_storage_failed", message, null)
+                        }
                     }
                 }
             }
         }
+    }
+
+    private fun updateCalls(additions: List<Map<String, Any>>): List<Map<*, *>> {
+        val saved = calls.read()?.let { JSONObjectUtils.parse(it) }
+        val rows = RecentCallArchive.merge(saved, additions)
+        if (additions.isNotEmpty()) calls.write(JSONObjectUtils.toJSONString(mapOf("v" to 1, "calls" to rows)))
+        return rows
+    }
+
+    fun close() {
+        channel.setMethodCallHandler(null)
+        closed = true
+        // The process-wide worker finishes accepted writes before a new
+        // engine's read/delete can run. Its lifetime belongs to the process.
+    }
+}
+
+private class EncryptedHistoryFile(context: Context, filename: String, private val alias: String) {
+    private val file = AtomicFile(File(context.noBackupFilesDir, filename))
+
+    fun clear() {
+        file.delete()
+        check(!hasFile()) { "Could not delete history" }
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null); deleteEntry(alias) }
     }
 
     private fun hasFile() = file.baseFile.exists() || File(file.baseFile.path + ".bak").exists()
@@ -80,7 +103,7 @@ internal class ChatHistoryBridge(context: Context, messenger: BinaryMessenger) {
         return keys.getKey(alias, null) as SecretKey
     }
 
-    private fun read(): String? {
+    fun read(): String? {
         if (!hasFile()) return null
         val secret = key()
         val encrypted = file.openRead().use { input ->
@@ -91,7 +114,7 @@ internal class ChatHistoryBridge(context: Context, messenger: BinaryMessenger) {
         return HistoryCipher.open(encrypted, secret).toString(Charsets.UTF_8)
     }
 
-    private fun write(raw: String) {
+    fun write(raw: String) {
         val encrypted = HistoryCipher.seal(raw.toByteArray(Charsets.UTF_8), key())
         val stream = file.startWrite()
         try {
@@ -103,10 +126,4 @@ internal class ChatHistoryBridge(context: Context, messenger: BinaryMessenger) {
         }
     }
 
-    fun close() {
-        channel.setMethodCallHandler(null)
-        closed = true
-        // The process-wide worker finishes accepted writes before a new
-        // engine's read/delete can run. Its lifetime belongs to the process.
-    }
 }

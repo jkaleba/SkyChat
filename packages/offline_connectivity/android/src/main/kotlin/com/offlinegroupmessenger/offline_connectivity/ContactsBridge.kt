@@ -17,7 +17,7 @@ internal class ContactsBridge(private val context: Context, messenger: BinaryMes
         channel.setMethodCallHandler { call, result ->
             if (call.method == "pairingStart") {
                 stopInvitation()
-                nfc.start(call.argument<String>("name") ?: "", call.argument<Boolean>("reader") == true, result)
+                nfc.start(call.argument<String>("name") ?: "", call.argument<Boolean>("reader"), result)
                 return@setMethodCallHandler
             }
             if (call.method == "pairingStop") { nfc.cancel(); result.success(null); return@setMethodCallHandler }
@@ -44,7 +44,7 @@ internal class ContactsBridge(private val context: Context, messenger: BinaryMes
                             requireNotNull(call.argument<String>("token")),
                             requireNotNull(call.argument<String>("nonce"))
                         )
-                        "pairingApprove" -> requireNotNull(nfc.pairing).approve()
+                        "pairingApprove" -> requireNotNull(nfc.pairing).approve(requireNotNull(call.argument<String>("attempt")))
                         "rename" -> ContactVault.open(context).rename(
                             requireNotNull(call.argument<String>("id")), requireNotNull(call.argument<String>("name")))
                         "block" -> ContactVault.open(context).block(requireNotNull(call.argument<String>("id")))

@@ -50,14 +50,12 @@ secrets need protected storage; use platform-backed protection and an establishe
 cryptographic library/protocol. Select the exact protocol in the security design
 milestone, rather than inventing a key exchange or trusting display names.
 
-The current NFC APDU protocol reads a reusable group invitation in one direction.
-It must not be relabeled as contact pairing. Add a separate, versioned contact
-protocol that exchanges both identities, fresh handshake data, proof of key
-possession and completion acknowledgements over NFC. Both users confirm the
-person/contact; persist recoverable pending state until mutual completion is
-established. Interrupted taps, duplicate taps and lost acknowledgements must be
-safe to retry without silently activating an unverified or duplicate contact.
-Physical proximity is useful but does not make NFC immune to relay attacks.
+Android uses a dedicated NFC protocol for contact pairing. During one tap, both
+phones exchange identities, fresh handshake data and proof of key possession.
+Once both screens show the four comparison words, the phones can separate.
+Each person checks the words and chooses whether to save. Signing and verifying
+a call between contacts still requires the other identity in each local contact
+book. See [contact security](contact-security.md) for the protocol and retry rules.
 
 Pairing grants permission to request calls, not automatic answer, Wi-Fi membership
 or access to a private group's history. Contact trust, group membership and the

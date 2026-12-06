@@ -220,13 +220,12 @@ void main() {
   testWidgets('iPhone contact confirmation explains the second NFC tap', (
     tester,
   ) async {
-    final contacts = ContactsFake();
+    final contacts = ContactsFake()..legacyTwoTap = true;
     await tester.pumpWidget(
       MaterialApp(
         home: ContactPairingScreen(
           repository: contacts,
           username: 'Alice',
-          reader: true,
           twoTapPairing: true,
         ),
       ),

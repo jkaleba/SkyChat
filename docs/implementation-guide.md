@@ -110,14 +110,14 @@ does not thereby become a Wi-Fi Direct host.
 | Property | Trusted contact pairing | Group credential invitation |
 | --- | --- | --- |
 | Purpose | Save and verify the other person's identity for later private groups and calls. | Obtain credentials for an already hosted Wi-Fi Direct network. |
-| Current entry point | Contacts tab: **Share contact** on one phone and **Add contact** on the other. | `NfcInvitationScreen` and plugin APIs remain implemented, but `HomeScreen` currently has no route that opens this screen. |
+| Current entry point | Contacts tab: **Add contact** on both phones. | `NfcInvitationScreen` and plugin APIs remain implemented, but `HomeScreen` currently has no route that opens this screen. |
 | HCE service | `NfcContactService` | `NfcInvitationService` |
 | AID | `F04F46464C494E4502` | `F04F46464C494E4501` |
-| Application data | Public identity keys, names, nonces, signatures and approval receipts. | Wi-Fi SSID and passphrase; a legacy private schema also has an admission token. |
+| Application data | Reader commitment, public identity keys, names, nonces and signed proofs. | Wi-Fi SSID and passphrase; a legacy private schema also has an admission token. |
 | Maximum application payload | 8192 bytes per request or response. | 2048 bytes for the invitation. |
 | APDU data chunk | Up to 200 bytes. | Up to 200 bytes. |
-| Session timing | Up to 60 seconds for pairing. | Sharing up to 60 seconds; reading up to 30 seconds. |
-| Result | Persistent verified contact after both users approve and receipts arrive. | A validated `GroupInvitation`; joining is a separate operation. |
+| Session timing | Up to 60 seconds for the tap. Compare words afterwards while the screen stays open. | Sharing up to 60 seconds; reading up to 30 seconds. |
+| Result | Verified contact saved independently on each phone whose user accepts. | A validated `GroupInvitation`; joining is a separate operation. |
 
 The current Groups UI uses nearby discovery or public QR invitations. Some older
 documents and strings describe private groups as NFC-invitation-only. Current
@@ -130,11 +130,14 @@ not replace those checks.
 ### Preparing the phones
 
 1. Both users open **Contacts** with NFC enabled and their phones unlocked.
-2. One selects **Share contact**. `ContactPairingScreen` calls
-   `ContactRepository.startPairing(name, reader: false)`. Kotlin registers
-   `NfcContactService` as the preferred foreground HCE service.
-3. The other selects **Add contact**, using `reader: true`. Kotlin enables
-   reader mode with `FLAG_READER_NFC_A | FLAG_READER_SKIP_NDEF_CHECK`.
+2. Both select **Add contact**. While searching, each phone independently
+   alternates reader mode and host card emulation at randomized intervals.
+   A phone without available host card emulation stays in reader mode. At
+   least one phone must support host card emulation for the exchange.
+3. The reader uses `FLAG_READER_NFC_A | FLAG_READER_SKIP_NDEF_CHECK`.
+   Detection of an ISO-DEP tag holds the reader role while it selects the
+   SkyChat service. Selection of the contact AID holds the other phone in
+   host mode. The search deadline is 60 seconds.
 4. Both sides open their local `ContactVault` and create a `ContactPairing`
    session with a fresh random 32-byte nonce. Identity keys persist across
    pairings; the nonce belongs to this pairing attempt.
@@ -153,78 +156,33 @@ sends SELECT for the contact AID. The actual application exchange is:
 sequenceDiagram
     actor RU as User on Add contact
     participant R as NFC reader phone
-    participant H as Share contact HCE phone
-    actor HU as User on Share contact
+    participant H as NFC host phone
+    actor HU as Other user on Add contact
     R->>H: SELECT contact AID
     H-->>R: 9000 success
-    R->>H: hello with reader public key, name, nonce
-    H-->>R: proof with HCE public key, name, nonce, signed transcript
-    R->>H: proof with reader signed transcript
-    H-->>R: ready
-    Note over R,H: Both display the same verification code
-    RU->>R: Compare code and confirm
-    HU->>H: Compare code and confirm
-    loop While NFC link remains active
-        R->>H: confirm with reader receipt when approved
-        H-->>R: confirm with HCE receipt when approved
-    end
-    Note over R,H: Each saves verified after local approval and remote receipt
+    R->>H: SHA-256 commitment to reader key, name and nonce
+    H-->>R: Host key, name and fresh nonce
+    R->>H: Committed reader identity and signed transcript
+    H-->>R: Signed host proof
+    Note over R,H: Both display the same four words. Separate the phones.
+    RU->>R: Compare words and save contact locally
+    HU->>H: Independently compare and save or cancel
 ```
 
-The first request has this shape; placeholders represent generated values:
+On Android, the version 2 messages are `commit-v2`, `identity-v2`,
+`reveal-v2` and `proof-v2`. Each hash uses a UTF-8 JSON object containing an
+ordered `fields` array. The reader commitment includes
+`ogm-nfc-reader-commit-v2`, reader key, name and nonce. The proof transcript
+includes `ogm-nfc-contact-v2`, reader key/name/nonce, then host key/name/nonce.
+Each ES256 JWS binds the full transcript hash, the signer's role and the
+`proof` kind. Both phones compare four words from the same hash.
+See [contact security](contact-security.md) for commitment and comparison details.
 
-```json
-{
-  "type": "hello",
-  "identity": {
-    "key": "<base64url public key DER>",
-    "name": "Alice",
-    "nonce": "<base64url random 32 bytes>"
-  }
-}
-```
-
-The HCE reply is `{"type":"proof","identity":{...},"proof":"<compact JWS>"}`.
-The reader verifies it with the received public key and answers
-`{"type":"proof","proof":"<compact JWS>"}`. After checking that signature,
-the HCE phone returns `{"type":"ready"}`.
-
-Each side hashes the same role-ordered transcript. Its fields are
-`ogm-nfc-contact-v1`, reader key/name/nonce, then HCE key/name/nonce. The code
-serializes those fields inside a `fields` array and computes SHA-256. The
-verification code shown to users is the first 32 hexadecimal characters, grouped
-into eight groups of four.
-
-Possession proofs are ES256 compact JWS tokens with header type
-`ogm-contact-v1`. Their payload is:
-
-```json
-{
-  "kind": "proof",
-  "transcript": "<64 hexadecimal characters>",
-  "role": "reader"
-}
-```
-
-The HCE side uses `role: "host"` in this NFC protocol. Binding the keys, names,
-nonces and roles to the transcript prevents a proof being silently substituted
-from a different pairing session. Both users must still compare the displayed
-code and confirm the person they intend to trust.
-
-### Exchanging user confirmations and saving trust
-
-After a valid possession proof, the contact is `pending`. Pressing confirm calls
-`pairingApprove`, records local approval and signs a second token with
-`kind: "confirm"`. The reader repeatedly exchanges
-`{"type":"confirm","receipt":null}` or a signed receipt once approved. A
-phone marks the contact `verified` only after its user approved and it received
-the peer's valid confirmation receipt.
-
-Keep the phones together until **both** display that the contact is verified and
-saved. The native reader polls confirmations about every 300 ms, while the
-Flutter screen polls local status every 500 ms. Separating the phones early can
-leave an incomplete pairing on one side. An interrupted repeat pairing does not
-downgrade an already verified contact.
+The reader closes its NFC link after receiving the host proof. Each person
+chooses locally whether to save. Only Save writes the verified identity to the
+encrypted contact book. Closing the screen before saving discards the attempt.
+Existing verified contacts retain their local names. Both Android phones must
+use the updated protocol for new pairings.
 
 Contact requests use APDU instruction `0x10` to allocate a bounded request,
 `0x20` to write consecutive chunks, `0x30` to execute it and obtain the response
@@ -246,7 +204,7 @@ protects replacement of the file. The store key and signing key have separate
 Android Keystore aliases. Keystore is used without a hardware-backing or StrongBox
 requirement in this implementation.
 
-The pairing stops on cancellation, activity pause/detach, timeout or link failure.
+The pairing stops on cancellation, activity pause/detach, or a timeout or link failure during the tap.
 Starting contact pairing cancels invitation sharing/reading, and starting an
 invitation session cancels contact pairing. Blocking prevents new authentication;
 deleting a blocked contact allows a fresh NFC enrollment. Reset deletes the
@@ -573,6 +531,15 @@ The integrated app enables host-to-client calls in either direction. Calls
 between clients remain gated. There is one active call per phone, and ending a call
 releases media without removing the Wi-Fi Direct group. Backgrounding ends calls
 and clears verified call presence; foreground return renews it.
+
+When a call ends, the Calls tab shows recent calls. Each phone records its own
+incoming and outgoing outcomes and the duration of connected audio. An incoming
+call that rang and went unanswered is marked missed. Call back uses the same
+verified online contact and group requirements as dialing from Contacts.
+
+Android retains the latest 100 entries in an encrypted, no-backup call history
+file with its own Keystore key. The archive stores call details only and is
+independent of saved conversations. Earlier versions did not record call history.
 
 ## Platform permissions and background behavior
 

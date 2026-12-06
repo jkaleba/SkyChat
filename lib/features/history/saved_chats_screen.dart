@@ -13,15 +13,15 @@ String _date(DateTime value) {
 
 Future<bool> _confirmDeletion(
   BuildContext context, {
-  required bool all,
+  String? conversationTitle,
 }) async =>
     await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: Text(
-          all
+          conversationTitle == null
               ? 'Delete all saved conversations?'
-              : 'Delete this saved conversation?',
+              : 'Delete “$conversationTitle”?',
         ),
         content: const Text(
           'Deletes saved copies of messages and drafts on this phone. Your current chat, contacts and other phones are not affected. '
@@ -95,18 +95,20 @@ class SavedChatsScreen extends StatelessWidget {
         appBar: AppBar(
           title: const Text('Saved conversations'),
           actions: [
-            IconButton(
-              tooltip: 'Delete all saved conversations',
-              onPressed:
-                  history.loading ||
-                      (conversations.isEmpty && history.error == null)
-                  ? null
-                  : () async {
-                      if (await _confirmDeletion(context, all: true)) {
-                        await history.clear();
-                      }
-                    },
-              icon: const Icon(Icons.delete_outline),
+            Tooltip(
+              message: 'Delete all saved conversations',
+              child: TextButton(
+                onPressed:
+                    history.loading ||
+                        (conversations.isEmpty && history.error == null)
+                    ? null
+                    : () async {
+                        if (await _confirmDeletion(context)) {
+                          await history.clear();
+                        }
+                      },
+                child: const Text('Delete all'),
+              ),
             ),
           ],
         ),
@@ -143,7 +145,18 @@ class SavedChatsScreen extends StatelessWidget {
                     overflow: TextOverflow.ellipsis,
                   ),
                   isThreeLine: true,
-                  trailing: const Icon(Icons.chevron_right),
+                  trailing: IconButton(
+                    tooltip: 'Delete saved conversation: ${conversation.title}',
+                    icon: const Icon(Icons.delete_outline),
+                    onPressed: () async {
+                      if (await _confirmDeletion(
+                        context,
+                        conversationTitle: conversation.title,
+                      )) {
+                        await history.delete(conversation.id);
+                      }
+                    },
+                  ),
                   onTap: () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
                       builder: (_) => SavedConversationScreen(
@@ -238,8 +251,14 @@ class _SavedConversationScreenState extends State<SavedConversationScreen> {
                 tooltip: 'Delete saved conversation',
                 icon: const Icon(Icons.delete_outline),
                 onPressed: () async {
-                  if (!await _confirmDeletion(context, all: false)) return;
-                  if (await widget.history.delete(widget.conversationId) &&
+                  final history = widget.history;
+                  if (!await _confirmDeletion(
+                    context,
+                    conversationTitle: conversation.title,
+                  )) {
+                    return;
+                  }
+                  if (await history.delete(conversation.id) &&
                       context.mounted) {
                     Navigator.pop(context);
                   }

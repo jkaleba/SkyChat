@@ -3,6 +3,24 @@
 This is the canonical milestone order. Keep README, architecture, protocol and UI
 notes consistent with implemented behavior. Commit each milestone separately.
 
+## Next milestone: everyday usability
+
+Start with the first time two people add each other on Android. Both people
+choose **Add contact**. SkyChat selects the NFC roles automatically. After one NFC
+tap, both people can read the same four words apart and decide independently
+whether to save. Both Android phones need the updated pairing flow.
+
+The first slice is implemented and awaits a two-phone trial. Ask two people to
+pair using only the on-screen instructions. Repeat with both starting at the same time and several seconds apart,
+with one person cancelling, and with an interrupted tap. Check after restart
+that each phone kept exactly the contacts its owner saved. Record where either
+person needed help.
+
+Use the same approach next for joining a first group and recovering a dropped
+connection. Have a new user join a public group, send a message, then return
+after losing the connection. Prioritize the first point where they get stuck.
+Track the device results alongside the existing connectivity and calling work.
+
 ## Requested contacts and calling track
 
 The detailed plan is [contacts-and-calls.md](contacts-and-calls.md). The next order

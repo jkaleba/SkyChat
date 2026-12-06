@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'call_history.dart';
 import 'package:flutter/foundation.dart';
 import 'package:offline_audio/offline_audio.dart';
 import '../contacts/contact_repository.dart';
@@ -27,7 +28,9 @@ class CallController extends ChangeNotifier {
     this.contacts = const ContactRepository(),
     Future<P2pNetwork> Function()? network,
     MediaFactory? mediaFactory,
-  }) : _network = network ?? readP2pNetwork,
+    CallHistoryStorage historyStorage = const CallHistoryStorage(),
+  }) : history = CallHistory(historyStorage),
+       _network = network ?? readP2pNetwork,
        _mediaFactory =
            mediaFactory ??
            ((signal, state, error) => LocalAudioSession(
@@ -35,12 +38,15 @@ class CallController extends ChangeNotifier {
              onState: state,
              onError: error,
            )) {
+    history.addListener(_changed);
+    unawaited(history.sync());
     transport.addListener(_synchronize);
     _subscription = transport.callFrames.listen(_queue);
     unawaited(refreshContacts());
   }
   final TcpMessageTransport transport;
   final ContactRepository contacts;
+  final CallHistory history;
   final Future<P2pNetwork> Function() _network;
   final MediaFactory _mediaFactory;
   late final StreamSubscription<Map<String, dynamic>> _subscription;
@@ -69,13 +75,21 @@ class CallController extends ChangeNotifier {
   String? error;
   DateTime? connectedAt;
   int _endedDuration = 0;
+  DateTime? _startedAt;
+  String _nameAtStart = 'Contact';
   Timer? _deadline;
   Timer? _clock;
   LocalAudioSession? _media;
   bool get hasCall => callId != null;
   bool get muted => _media?.muted ?? false;
   bool get speaker => _media?.speaker ?? false;
-  String get contactName => saved[contactId]?.name ?? 'Contact';
+  String get contactName => saved[contactId]?.name ?? _nameAtStart;
+  bool canCallBack(String id) =>
+      _foreground &&
+      !hasCall &&
+      transport.status == ChatStatus.ready &&
+      saved.containsKey(id) &&
+      peerFor(id) != null;
   int get duration => connectedAt == null
       ? 0
       : hasCall
@@ -137,6 +151,7 @@ class CallController extends ChangeNotifier {
 
   void _synchronize() {
     if (_disposed) return;
+    final hadVerifiedPeers = _verified.isNotEmpty;
     final key =
         _foreground &&
             identity != null &&
@@ -157,6 +172,7 @@ class CallController extends ChangeNotifier {
     if (key == null) {
       _presenceTimer?.cancel();
       _presenceTimer = null;
+      if (hadVerifiedPeers) _changed();
       return;
     }
     _presenceTimer ??= Timer.periodic(const Duration(seconds: 2), (_) {
@@ -359,8 +375,25 @@ class CallController extends ChangeNotifier {
             contactId == contact &&
             state == 'outgoing' &&
             identity!.compareTo(contact as String) > 0) {
-          await end('Simultaneous call resolved', kind: 'cancel');
+          await end(
+            'Simultaneous call resolved',
+            kind: 'cancel',
+            record: false,
+          );
         } else {
+          if (contact != contactId) {
+            history.record(
+              RecentCall(
+                id: call,
+                contactId: binding.contact,
+                name: saved[binding.contact]!.name,
+                outgoing: false,
+                startedAt: DateTime.now(),
+                outcome: CallOutcome.missed,
+                durationSeconds: 0,
+              ),
+            );
+          }
           await _send(contact as String, peer, 'busy', call: call);
           return;
         }
@@ -399,13 +432,17 @@ class CallController extends ChangeNotifier {
       case 'cancel':
       case 'end':
       case 'timeout':
-        await end(switch (kind) {
-          'declined' => 'Call declined',
-          'busy' => 'Contact is busy',
-          'cancel' => 'Call cancelled',
-          'timeout' => 'Call timed out',
-          _ => 'Call ended',
-        }, signal: false);
+        await end(
+          switch (kind) {
+            'declined' => 'Call declined',
+            'busy' => 'Contact is busy',
+            'cancel' => 'Call cancelled',
+            'timeout' => 'Call timed out',
+            _ => 'Call ended',
+          },
+          signal: false,
+          kind: kind as String,
+        );
     }
   }
 
@@ -416,6 +453,8 @@ class CallController extends ChangeNotifier {
     required bool caller,
   }) {
     callId = call;
+    _startedAt = DateTime.now();
+    _nameAtStart = saved[contact]!.name;
     contactId = contact;
     _peer = peer;
     _caller = caller;
@@ -505,11 +544,15 @@ class CallController extends ChangeNotifier {
     String reason, {
     bool signal = true,
     String kind = 'end',
+    bool record = true,
   }) async {
     final call = callId;
     final contact = contactId;
     final peer = _peer;
-    _endedDuration = duration;
+    final startedAt = _startedAt;
+    final previousState = state;
+    _endedDuration = max(0, duration);
+    _startedAt = null;
     callId = null;
     _peer = null;
     _deadline?.cancel();
@@ -521,6 +564,29 @@ class CallController extends ChangeNotifier {
     if (call != null) {
       state = 'ended';
       error = reason;
+      if (record && contact != null && startedAt != null) {
+        final outcome = connectedAt != null
+            ? CallOutcome.completed
+            : switch (kind) {
+                'declined' => CallOutcome.declined,
+                'busy' => CallOutcome.busy,
+                'cancel' when _caller => CallOutcome.cancelled,
+                'timeout' when _caller => CallOutcome.noAnswer,
+                _ when previousState == 'incoming' => CallOutcome.missed,
+                _ => CallOutcome.failed,
+              };
+        history.record(
+          RecentCall(
+            id: call,
+            contactId: contact,
+            name: contactName,
+            outgoing: _caller,
+            startedAt: startedAt,
+            outcome: outcome,
+            durationSeconds: _endedDuration,
+          ),
+        );
+      }
       _changed();
     }
     if (signal && call != null && contact != null && peer != null) {
@@ -574,7 +640,9 @@ class CallController extends ChangeNotifier {
     _generation++;
     transport.removeListener(_synchronize);
     unawaited(_subscription.cancel());
+    history.removeListener(_changed);
     unawaited(end('Closed', signal: false));
+    history.dispose();
     super.dispose();
   }
 }

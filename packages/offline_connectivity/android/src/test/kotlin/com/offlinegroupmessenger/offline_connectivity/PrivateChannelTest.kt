@@ -10,10 +10,7 @@ import java.security.spec.PKCS8EncodedKeySpec
 
 class PrivateChannelTest {
     private fun trust(book: ContactBook, crypto: ContactCrypto) {
-        val transcript = "a".repeat(64)
-        book.pending(crypto.key, "Contact", transcript)
-        book.approve(crypto.id, transcript)
-        book.verified(crypto.id, transcript)
+        book.saveVerified(crypto.key, "Contact")
     }
     @Test fun proofsPinTheCertificateGroupRoleNonceAndIdentity() {
         val host = testCrypto(); val client = testCrypto(); val stranger = testCrypto()

@@ -22,39 +22,38 @@ References: [JWS RFC 7515](https://www.rfc-editor.org/rfc/rfc7515.html),
 [Android Keystore](https://developer.android.com/privacy-and-security/keystore).
 Hardware backing depends on the device; do not promise StrongBox on all phones.
 
-## Mutual NFC enrollment
+## Android one-tap enrollment
 
-Use a distinct HCE application ID, F04F46464C494E4502, and bounded ISO-DEP chunks.
-One user chooses Receive contact, the other Read contact. Both apps stay foreground,
-unlocked, in the explicitly enabled pairing screen. No QR, BLE or public discovery
-substitute. Existing group invitations keep their original AID and behavior.
+On updated Android phones, choose **Contacts > Add contact** on both phones. Both phones stay unlocked in the pairing screen.
+Once both show four words, separate them. Compare the words in order and save
+on each phone that wants to keep the contact. Cancelling leaves that phone's
+contact book untouched. Each endpoint still checks its own trusted contact
+for authenticated calls and private-group connections.
 
-Exchange public keys, chosen names and fresh 256-bit nonces. Both endpoints sign
-the same role-ordered transcript, including protocol/version, both identities,
-names and nonces. Verify both possession proofs before creating a pending contact.
-Display a shared 128-bit transcript comparison code on both screens; both people
-must compare it and explicitly confirm. NFC proximity alone is not authentication
-against relay/substitution. Never verify merely because a key arrived over NFC.
+The version 2 exchange uses the existing contact AID and bounded ISO-DEP
+framing. Before learning the host identity and fresh nonce, the reader commits
+to its own key, name and fresh 256-bit nonce with SHA-256. The host accepts a
+single commitment per attempt. It returns its own identity, and the reader
+reveals the committed fields and signs the ordered transcript. The host checks
+the commitment and proof before returning its signed proof. Each phone checks
+the peer's ES256 signature, role and full transcript. Four words encode the
+first 24 transcript bits using a fixed list of 64 words. This short comparison
+relies on the commitment preceding the host response and a fresh nonce per tap.
 
-Confirmation receipts are signed and bound to the exact transcript. A contact
-becomes verified only after local confirmation and receipt of the peer's signed
-confirmation. Keep the phones together for confirmations; interrupted attempts
-remain pending and are safe to repeat. A new attempt uses fresh nonces and requires
-confirmation again. A verified contact is deduplicated by fingerprint, never name;
-a changed key is a different, unverified identity. Re-pairing cannot unblock a
-blocked contact. Cancellation cannot silently approve or replace an identity.
-
-Bound each NFC attempt to 60 seconds, one peer and at most 8 KiB per exchange.
-Reject invalid versions, keys, signatures, roles, lengths and transcript bindings.
-Stop on backgrounding, lock, cancellation and expiry. Persist pending state before
-displaying confirmation and confirmed state before acknowledging completion.
-Lost final replies may leave one side pending; repeating pairing repairs this
-without duplicates or automatically trusting a new key.
+The NFC transfer is limited to 60 seconds. A completed transfer can be reviewed
+after that deadline while the pairing screen stays foregrounded. Cancelling,
+locking, or leaving the pairing screen discards the attempt. Accept saves only
+the proven peer in the current attempt, atomically in the encrypted contact
+book. A cancelled or failed attempt creates no contact. Existing verified
+contacts retain their local names and blocked contacts cannot be paired again.
+Previously stored pending entries still require a fresh successful pairing.
+Version 1 peers need an update to pair again. Existing trusted contacts work
+without re-pairing.
 
 ## Storage and lifecycle
 
-Store identity metadata, contact public keys, names, pending transcript/approval
-state, verified state and block state in a versioned AES-256-GCM encrypted file.
+Store identity metadata, contact public keys, names, legacy pending entries,
+verified state and block state in a versioned AES-256-GCM encrypted file.
 The encryption key is a separate non-exportable Android Keystore key. Fresh IV per
 write, authenticated schema context, AtomicFile replacement and an application-wide
 lock prevent torn/concurrent updates. Keep the file in noBackupFilesDir and disable
@@ -82,7 +81,7 @@ BLE discovery secrets/encrypted invitations need their own C4 design before use.
 ## Validation
 
 Automate wrong-key/tampered signatures, algorithm/type rejection, replay/transcript
-mixing, self-pairing, duplicates, pending/confirmed recovery, block/delete, malformed
+mixing, self-pairing, duplicates, independent acceptance and cancellation, block/delete, malformed
 and oversized APDUs, and cancellation. Check encrypted file round trips, corruption
 and key-loss behavior on Android. On two phones verify both NFC roles, interrupted
 taps and process restart, and regress existing private group invitations. Software
@@ -99,22 +98,13 @@ wrong-key, restart, transcript, block/delete and failed-write tests. Device-back
 Keystore/file corruption and NFC acceptance still require physical validation.
 No contact UI or production call feature is included in this storage milestone.
 
-## C2c implementation and manual check
+## Physical acceptance for one-tap pairing
 
-Implemented next: a distinct chunked NFC contact service, mutual transcript proofs,
-comparison/confirmation UI and signed approval receipts. Contacts is accessible
-from the home toolbar. Rename, block, delete and explicit identity reset are present.
-Pairing is foreground-only and expires after 60 seconds. Switching to invitation
-NFC cancels contact NFC and vice versa. Private invitation behavior stays separate.
-
-Native unit tests pass for mutual approval, fresh-session replay rejection,
-interrupted/repeated enrollment and APDU bounds. All 61 app tests and analysis pass,
-including explicit confirmation UI, cleanup and existing group invitation checks.
-
-Device procedure: open Contacts > Add contact by NFC on both phones, enter names,
-choose Receive on one and Read on the other. Hold NFC areas together, compare the
-entire code, then confirm on both while keeping the link. Both must show saved and
-verified. Restart both apps and inspect the saved contacts. Repeat with an interrupted
-tap, duplicate pairing and a blocked contact; regress private group invitations.
-No phones were connected during this software check, so hardware NFC/Keystore
-acceptance remains pending. Calls are not exposed by this milestone.
+1. Use updated Android builds on two phones. Tap once, wait for four words on
+   both screens, separate, compare, and save in either order. Restart both apps.
+2. Repeat with new identities and open Add contact at the same time. Have only one person save
+   and the other cancel. Only the accepting phone should list the new contact.
+3. Interrupt the tap before both screens are ready, cancel and retry. Repeat
+   with a locked phone and a blocked contact. Verify there is no new trust.
+4. Ask a first-time user to complete the flow without coaching. Record the
+   device models and the first instruction they found confusing.

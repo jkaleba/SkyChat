@@ -36,29 +36,13 @@ internal class ContactBook(
         persist(JSONObjectUtils.toJSONString(mapOf("v" to 1, "identity" to crypto.key, "contacts" to next.values.toList())))
         records = next
     }
-    @Synchronized fun pending(key: String, displayName: String, transcript: String) {
+    @Synchronized fun saveVerified(key: String, displayName: String) {
         val id = ContactCrypto.fingerprint(key)
-        require(id != crypto.id && transcript.matches(Regex("[a-f0-9]{64}")))
+        require(id != crypto.id)
         val old = records[id]
         check(old?.get("state") != "blocked") { "Contact is blocked" }
-        // An interrupted repeat must not revoke an already verified contact.
         if (old?.get("state") == "verified") return
-        update(id, mapOf("id" to id, "key" to key, "name" to name(displayName),
-            "state" to "pending", "transcript" to transcript, "approved" to false))
-    }
-    @Synchronized fun approve(id: String, transcript: String) {
-        val old = requireNotNull(records[id])
-        check(old["state"] != "blocked")
-        if (old["state"] == "verified") return
-        require(old["transcript"] == transcript)
-        update(id, old + ("approved" to true))
-    }
-    @Synchronized fun verified(id: String, transcript: String) {
-        val old = requireNotNull(records[id])
-        check(old["state"] != "blocked")
-        if (old["state"] == "verified") return
-        require(old["transcript"] == transcript && old["approved"] == true)
-        update(id, old.filterKeys { it !in setOf("transcript", "approved") } + ("state" to "verified"))
+        update(id, mapOf("id" to id, "key" to key, "name" to name(displayName), "state" to "verified"))
     }
     @Synchronized fun rename(id: String, value: String) = update(id, requireNotNull(records[id]) + ("name" to name(value)))
     @Synchronized fun block(id: String) = update(id, requireNotNull(records[id]).filterKeys {

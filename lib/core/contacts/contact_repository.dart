@@ -93,11 +93,15 @@ class ContactRepository {
         'token': token,
         'nonce': nonce,
       }))!;
-  Future<void> startPairing(String name, {required bool reader}) =>
-      channel.invokeMethod('pairingStart', {'name': name, 'reader': reader});
+  Future<void> startPairing(String name, {bool? reader}) =>
+      channel.invokeMethod('pairingStart', {
+        'name': name,
+        if (reader != null) 'reader': reader,
+      });
   Future<Map<String, dynamic>?> pairingStatus() =>
       channel.invokeMapMethod<String, dynamic>('pairingStatus');
-  Future<void> approvePairing() => channel.invokeMethod('pairingApprove');
+  Future<void> approvePairing(String? attempt) =>
+      channel.invokeMethod('pairingApprove', {'attempt': attempt});
   Future<void> stopPairing() => channel.invokeMethod('pairingStop');
 }
 

@@ -18,8 +18,8 @@ class ContactBookTest {
         val a = testCrypto(); val b = testCrypto(); val c = testCrypto()
         val ab = ContactBook(a, null) {}; val bb = ContactBook(b, null) {}
         assertThrows(Exception::class.java) { ab.signCall(mapOf("to" to b.id)) }
-        ab.pending(b.key, "Bob", "a".repeat(64)); ab.approve(b.id, "a".repeat(64)); ab.verified(b.id, "a".repeat(64))
-        bb.pending(a.key, "Alice", "b".repeat(64)); bb.approve(a.id, "b".repeat(64)); bb.verified(a.id, "b".repeat(64))
+        ab.saveVerified(b.key, "Bob")
+        bb.saveVerified(a.key, "Alice")
         val token = ab.signCall(mapOf("to" to b.id, "kind" to "invite", "from" to c.id))
         assertEquals(a.id, bb.verifyCall(token)["from"])
         assertThrows(Exception::class.java) { bb.verifyCall(c.sign(mapOf("from" to a.id, "to" to b.id, "scope" to "ogm-call-v1"))) }
@@ -38,36 +38,36 @@ class ContactBookTest {
         parts[0] = ContactCrypto.encode("{\"alg\":\"none\",\"typ\":\"ogm-contact-v1\"}".toByteArray())
         assertThrows(Exception::class.java) { ContactCrypto.verify(parts.joinToString("."), a.key) }
     }
-    @Test fun pendingAndApprovalSurviveRestartButRequireMatchingTranscript() {
-        val a = testCrypto(); val b = testCrypto(); var saved: String? = null
-        var book = ContactBook(a, null) { saved = it }
-        val transcript = "a".repeat(64)
-        book.pending(b.key, "Bob", transcript)
-        assertThrows(Exception::class.java) { book.verified(b.id, transcript) }
-        book.approve(b.id, transcript)
+    @Test fun olderPendingContactsRequireANewApprovalAndSavedNamesSurviveRestart() {
+        val a = testCrypto(); val b = testCrypto()
+        val old = mapOf("id" to b.id, "key" to b.key, "name" to "Bob", "state" to "pending",
+            "approved" to true, "transcript" to "a".repeat(64))
+        var saved = com.nimbusds.jose.util.JSONObjectUtils.toJSONString(
+            mapOf("v" to 1, "identity" to a.key, "contacts" to listOf(old)))
+        var book = ContactBook(a, saved) { saved = it }
+        assertThrows(Exception::class.java) { book.signCall(mapOf("to" to b.id)) }
+        book.saveVerified(b.key, "Bob")
         book = ContactBook(a, saved) { saved = it }
-        assertThrows(Exception::class.java) { book.verified(b.id, "b".repeat(64)) }
-        book.verified(b.id, transcript)
-        book.pending(b.key, "Impostor name", "c".repeat(64))
+        book.saveVerified(b.key, "Different name")
         assertEquals("Bob", book.entry(b.id)!!["name"])
         assertEquals("verified", book.entry(b.id)!!["state"])
         assertThrows(Exception::class.java) { ContactBook(testCrypto(), saved) {} }
     }
+
     @Test fun blockingAndDeletingDoNotSilentlyRestoreTrust() {
         val a = testCrypto(); val b = testCrypto(); val book = ContactBook(a, null) {}
-        book.pending(b.key, "Bob", "a".repeat(64)); book.block(b.id)
-        assertThrows(Exception::class.java) { book.pending(b.key, "Bob", "b".repeat(64)) }
+        book.saveVerified(b.key, "Bob"); book.block(b.id)
+        assertThrows(Exception::class.java) { book.saveVerified(b.key, "Bob") }
         book.delete(b.id)
-        book.pending(b.key, "Bob", "b".repeat(64))
-        assertEquals("pending", book.entry(b.id)!!["state"])
-        assertThrows(Exception::class.java) { book.pending(a.key, "Self", "a".repeat(64)) }
+        assertNull(book.entry(b.id))
+        assertThrows(Exception::class.java) { book.signCall(mapOf("to" to b.id)) }
+        assertThrows(Exception::class.java) { book.saveVerified(a.key, "Self") }
     }
+
     @Test fun failedDurableWriteDoesNotPublishTrust() {
-        val a = testCrypto(); val b = testCrypto(); var fail = false
-        val book = ContactBook(a, null) { if (fail) error("disk full") }
-        book.pending(b.key, "Bob", "a".repeat(64)); book.approve(b.id, "a".repeat(64))
-        fail = true
-        assertThrows(Exception::class.java) { book.verified(b.id, "a".repeat(64)) }
-        assertEquals("pending", book.entry(b.id)!!["state"])
+        val a = testCrypto(); val b = testCrypto()
+        val book = ContactBook(a, null) { error("disk full") }
+        assertThrows(Exception::class.java) { book.saveVerified(b.key, "Bob") }
+        assertNull(book.entry(b.id))
     }
 }

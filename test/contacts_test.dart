@@ -7,6 +7,7 @@ import 'package:offline_group_messenger/features/contacts/contacts_screen.dart';
 import 'package:offline_group_messenger/features/home/home_screen.dart';
 
 class ContactsFake extends ContactRepository {
+  bool legacyTwoTap = false;
   int approvals = 0;
   int stops = 0;
   String username = 'SM-A217F';
@@ -39,13 +40,14 @@ class ContactsFake extends ContactRepository {
   }
 
   @override
-  Future<void> startPairing(String name, {required bool reader}) async {
+  Future<void> startPairing(String name, {bool? reader}) async {
     lastStartedName = name;
     lastStartedReader = reader;
     state = {
       'state': 'confirm',
       'name': 'Bob',
-      'code': '1234 abcd',
+      'code': legacyTwoTap ? '1234 abcd' : 'apple bell star tent',
+      'attempt': 'current-tap',
       'approved': false,
     };
   }
@@ -54,14 +56,17 @@ class ContactsFake extends ContactRepository {
   Future<Map<String, dynamic>?> pairingStatus() async => state;
 
   @override
-  Future<void> approvePairing() async {
+  Future<void> approvePairing(String? attempt) async {
+    expect(attempt, 'current-tap');
     approvals++;
     state!['approved'] = true;
+    if (!legacyTwoTap) state!['state'] = 'verified';
   }
 
   @override
   Future<void> stopPairing() async {
     stops++;
+    state = {'state': 'stopped'};
   }
 }
 
@@ -75,7 +80,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Your username'), findsOneWidget);
     expect(find.text('SM-A217F'), findsOneWidget);
-    expect(find.text('Share contact'), findsOneWidget);
+    expect(find.text('Share contact'), findsNothing);
     expect(find.text('Add contact'), findsOneWidget);
     expect(find.text('Bob'), findsOneWidget);
     expect(find.textContaining('Pairing incomplete'), findsOneWidget);
@@ -99,69 +104,67 @@ void main() {
     expect(find.text('Alice'), findsOneWidget);
   });
 
-  testWidgets('NFC comparison uses username, has no name field, and cleans up', (
-    tester,
-  ) async {
-    final repository = ContactsFake();
-    await tester.pumpWidget(
-      MaterialApp(
-        home: ContactPairingScreen(
-          repository: repository,
-          username: 'Alice',
-          reader: true,
+  testWidgets(
+    'NFC comparison uses username, has no name field, and cleans up',
+    (tester) async {
+      final repository = ContactsFake();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ContactPairingScreen(repository: repository, username: 'Alice'),
         ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    expect(find.byType(TextField), findsNothing);
-    expect(repository.lastStartedName, 'Alice');
-    expect(repository.lastStartedReader, isTrue);
-    expect(repository.approvals, 0);
-    expect(find.text('1234 abcd'), findsOneWidget);
-    await tester.ensureVisible(find.text('Codes match — confirm contact'));
-    await tester.tap(find.text('Codes match — confirm contact'));
-    await tester.pumpAndSettle();
-    expect(repository.approvals, 1);
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump();
-    expect(repository.stops, 1);
-  });
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(repository.lastStartedName, 'Alice');
+      expect(repository.lastStartedReader, isNull);
+      expect(repository.approvals, 0);
+      expect(find.text('apple bell star tent'), findsOneWidget);
+      await tester.ensureVisible(find.text('Words match, save contact'));
+      await tester.tap(find.text('Words match, save contact'));
+      await tester.pumpAndSettle();
+      expect(repository.approvals, 1);
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump();
+      expect(repository.stops, 1);
+    },
+  );
 
-  testWidgets('Share contact starts NFC sharing and prompts rename on duplicate name', (
-    tester,
-  ) async {
-    final repository = ContactsFake()
-      ..list = const [
+  testWidgets(
+    'Add contact starts automatic NFC pairing and prompts rename on duplicate name',
+    (tester) async {
+      final repository = ContactsFake()
+        ..list = const [
+          SavedContact(id: 'peer-1', name: 'Bob', trust: ContactTrust.verified),
+        ];
+      await tester.pumpWidget(
+        MaterialApp(home: ContactsScreen(repository: repository)),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Add contact'));
+      await tester.pumpAndSettle();
+      expect(repository.lastStartedReader, isNull);
+      expect(repository.lastStartedName, 'SM-A217F');
+
+      // Simulate a second contact with the same name being saved during pairing.
+      repository.list = const [
         SavedContact(id: 'peer-1', name: 'Bob', trust: ContactTrust.verified),
+        SavedContact(id: 'peer-2', name: 'Bob', trust: ContactTrust.verified),
       ];
-    await tester.pumpWidget(
-      MaterialApp(home: ContactsScreen(repository: repository)),
-    );
-    await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Share contact'));
-    await tester.pumpAndSettle();
-    expect(repository.lastStartedReader, isFalse);
-    expect(repository.lastStartedName, 'SM-A217F');
+      await tester.pageBack();
+      await tester.pumpAndSettle();
 
-    // Simulate a second contact with the same name being saved during pairing.
-    repository.list = const [
-      SavedContact(id: 'peer-1', name: 'Bob', trust: ContactTrust.verified),
-      SavedContact(id: 'peer-2', name: 'Bob', trust: ContactTrust.verified),
-    ];
+      expect(find.text('Duplicate contact name'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Bob 2');
+      await tester.tap(find.text('Save'));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 1));
 
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-
-    expect(find.text('Duplicate contact name'), findsOneWidget);
-    await tester.enterText(find.byType(TextField), 'Bob 2');
-    await tester.tap(find.text('Save'));
-    await tester.pumpAndSettle();
-    await tester.pump(const Duration(seconds: 1));
-
-    expect(repository.renames, [(id: 'peer-2', name: 'Bob 2')]);
-    expect(find.text('Bob 2'), findsOneWidget);
-  });
+      expect(repository.renames, [(id: 'peer-2', name: 'Bob 2')]);
+      expect(find.text('Bob 2'), findsOneWidget);
+    },
+  );
 
   testWidgets('username from Contacts is used as group chat displayName', (
     tester,
@@ -194,41 +197,35 @@ void main() {
     expect(chat.transport.displayName, 'Jan');
   });
 
-  testWidgets('ContactPairingScreen shows touching guidance across pairing states', (
+  testWidgets('separate after the tap and save on this phone', (tester) async {
+    final repository = ContactsFake();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ContactPairingScreen(repository: repository, username: 'Alice'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Add Bob to your contacts?'), findsOneWidget);
+    expect(find.textContaining('separate the phones'), findsOneWidget);
+    await tester.tap(find.text('Words match, save contact'));
+    await tester.pumpAndSettle();
+    expect(find.text('Bob is in your contacts'), findsOneWidget);
+    expect(find.text('Done'), findsOneWidget);
+  });
+
+  testWidgets('mismatched words can be dismissed without saving', (
     tester,
   ) async {
     final repository = ContactsFake();
     await tester.pumpWidget(
-      MaterialApp(
-        home: ContactPairingScreen(
-          repository: repository,
-          username: 'Alice',
-          reader: false,
-        ),
-      ),
+      MaterialApp(home: ContactsScreen(repository: repository)),
     );
     await tester.pumpAndSettle();
-
-    // Confirm state
-    expect(find.text('Step 2 of 3 · Compare verification code'), findsOneWidget);
-    expect(find.text('Keep phones touching'), findsOneWidget);
-
-    // Approve on this phone -> waiting for peer confirmation
-    await tester.tap(find.text('Codes match — confirm contact'));
+    await tester.tap(find.text('Add contact'));
     await tester.pumpAndSettle();
-    expect(find.text('Step 3 of 3 · Waiting for the other phone'), findsOneWidget);
-    expect(find.text('Keep phones touching'), findsOneWidget);
-
-    // Verified state -> safe to stop touching
-    repository.state = {
-      'state': 'verified',
-      'name': 'Bob',
-      'code': '1234 abcd',
-      'approved': true,
-    };
-    await tester.pump(const Duration(milliseconds: 600));
+    await tester.tap(find.text('Cancel without saving'));
     await tester.pumpAndSettle();
-    expect(find.text('Contact verified and saved'), findsOneWidget);
-    expect(find.text('You can stop touching the phones'), findsOneWidget);
+    expect(repository.approvals, 0);
+    expect(find.text('Your username'), findsOneWidget);
   });
 }

@@ -5,9 +5,9 @@ group design. Physical Android acceptance remains required.
 
 ## Joining
 
-1. Verify contacts once through the existing mutual NFC flow, including comparison
-   and confirmation on both phones. NFC exchanges public identity keys, not group
-   membership. Android Keystore retains the identity private keys.
+1. Tap once to exchange contact keys, then separate and compare the four words.
+   Both people must save the other as a contact before private authentication
+   can succeed. Android Keystore retains the identity private keys.
 2. Create a private Wi-Fi Direct group. Android 10+ uses random SSID/password,
    2.4 GHz, and non-persistent group creation. Network joining still uses WPS PBC.
 3. Discovery publishes only app/protocol/mode and a random per-group label (`sid`).

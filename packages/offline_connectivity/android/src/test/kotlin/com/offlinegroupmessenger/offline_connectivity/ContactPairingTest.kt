@@ -4,74 +4,125 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ContactPairingTest {
-    @Test fun transcriptSerializationMatchesTheIosJsonContract() {
-        // Names intentionally exercise Unicode and slash escaping across platforms.
-        val fields = listOf("ogm-nfc-contact-v1", "key", "A/B Żółw 👋", "nonce", "hostkey", "Host", "nonce")
-        assertEquals("""{"fields":["ogm-nfc-contact-v1","key","A/B Żółw 👋","nonce","hostkey","Host","nonce"]}""",
-            com.nimbusds.jose.util.JSONObjectUtils.toJSONString(mapOf("fields" to fields)))
-    }
+    private val a = testCrypto()
+    private val b = testCrypto()
+    private val ab = ContactBook(a, null) {}
+    private val bb = ContactBook(b, null) {}
+    private val reader = ContactPairing(ab, "Alice", true)
+    private val host = ContactPairing(bb, "Bob", false)
 
-    @Test fun iphoneTwoTapExchangeKeepsApprovalAcrossApduReselection() {
-        val a = testCrypto(); val b = testCrypto()
-        val readerBook = ContactBook(a, null) {}; val hostBook = ContactBook(b, null) {}
-        val reader = ContactPairing(readerBook, "iPhone", true)
-        val host = ContactPairing(hostBook, "Android", false)
-        val apdu = ContactApdu { request ->
-            com.nimbusds.jose.util.JSONObjectUtils.toJSONString(host.handle(
-                com.nimbusds.jose.util.JSONObjectUtils.parse(request.toString(Charsets.UTF_8))))
-                .toByteArray(Charsets.UTF_8)
+    private fun tap() {
+        assertTrue(reader.claimTap())
+        assertTrue(host.claimTap())
+        assertFalse(reader.retireIdleRole())
+        assertFalse(host.retireIdleRole())
+        val apdu = ContactApdu(host::responseRead) { request ->
+            val incoming = com.nimbusds.jose.util.JSONObjectUtils.parse(request.toString(Charsets.UTF_8))
+            com.nimbusds.jose.util.JSONObjectUtils.toJSONString(host.handle(incoming)).toByteArray(Charsets.UTF_8)
         }
-        fun exchange(value: Map<String, Any?>): Map<String, Any?> = com.nimbusds.jose.util.JSONObjectUtils.parse(
-            ContactApdu.request(com.nimbusds.jose.util.JSONObjectUtils.toJSONString(value).toByteArray(Charsets.UTF_8), apdu::respond)
-                .toString(Charsets.UTF_8))
-        assertArrayEquals(byteArrayOf(0x90.toByte(), 0), apdu.respond(ContactApdu.SELECT + byteArrayOf(0)))
-        assertEquals("ready", exchange(reader.receiveHostProof(exchange(reader.hello())))["type"])
-        apdu.reset() // iOS closes its system sheet so both users can compare codes.
-        assertEquals("pending", hostBook.entry(a.id)!!["state"])
-        host.approve(); reader.approve()
-        assertArrayEquals(byteArrayOf(0x90.toByte(), 0), apdu.respond(ContactApdu.SELECT + byteArrayOf(0)))
-        reader.receiveConfirmation(exchange(reader.poll()))
-        assertEquals("verified", readerBook.entry(b.id)!!["state"])
-        assertEquals("verified", hostBook.entry(a.id)!!["state"])
+        fun exchange(value: Map<String, Any?>): Map<String, Any?> {
+            val bytes = com.nimbusds.jose.util.JSONObjectUtils.toJSONString(value).toByteArray(Charsets.UTF_8)
+            return com.nimbusds.jose.util.JSONObjectUtils.parse(ContactApdu.request(bytes, apdu::respond).toString(Charsets.UTF_8))
+        }
+        apdu.respond(ContactApdu.SELECT)
+        reader.finishReader(exchange(reader.reveal(exchange(reader.hello()))))
+        apdu.reset()
+        host.interruptedHostTap()
+        reader.endTap("Expired")
+        host.endTap("Expired")
     }
 
-    @Test fun mutualProofAndBothApprovalsAreRequired() {
-        val a = testCrypto(); val b = testCrypto()
-        val ab = ContactBook(a, null) {}; val bb = ContactBook(b, null) {}
-        val r = ContactPairing(ab, "Alice", true); val h = ContactPairing(bb, "Bob", false)
-        h.receiveReaderProof(r.receiveHostProof(h.receiveHello(r.hello())))
-        assertEquals(r.status()["code"], h.status()["code"])
-        r.approve(); r.receiveConfirmation(h.receiveConfirmation(r.poll()))
-        assertEquals("pending", ab.entry(b.id)!!["state"])
-        assertEquals("pending", bb.entry(a.id)!!["state"])
-        h.approve(); r.receiveConfirmation(h.receiveConfirmation(r.poll()))
+    private fun accept(session: ContactPairing) = session.approve(session.status()["attempt"] as String)
+
+    @Test fun expiredRoleWindowRejectsLateDiscovery() {
+        assertTrue(host.retireIdleRole())
+        assertFalse(host.claimTap())
+        assertNull(bb.entry(a.id))
+    }
+
+    @Test fun unrelatedTagOrEarlyDeselectAllowsDiscoveryToContinue() {
+        assertTrue(reader.claimTap())
+        assertFalse(reader.claimTap())
+        reader.releaseUnselectedTap()
+        assertTrue(reader.retireIdleRole())
+        assertTrue(host.claimTap())
+        host.interruptedHostTap()
+        assertTrue(host.claimTap())
+        assertNull(ab.entry(b.id))
+        assertNull(bb.entry(a.id))
+    }
+
+    @Test fun tapThenSeparateAndAcceptIndependently() {
+        tap()
+        assertEquals("confirm", host.status()["state"])
+        assertEquals("confirm", reader.status()["state"])
+        val words = reader.status()["code"] as String
+        assertEquals(4, Regex("[a-z]+").findAll(words).count())
+        assertEquals(words, host.status()["code"])
+        assertNull(ab.entry(b.id))
+        assertNull(bb.entry(a.id))
+        accept(host)
+        assertEquals("verified", bb.entry(a.id)!!["state"])
+        assertNull(ab.entry(b.id))
+        accept(reader)
         assertEquals("verified", ab.entry(b.id)!!["state"])
+    }
+
+    @Test fun hostCanCancelAfterReaderSaves() {
+        tap()
+        accept(reader)
+        host.stop()
+        assertThrows(Exception::class.java) { accept(host) }
+        assertNull(bb.entry(a.id))
+        assertEquals("verified", ab.entry(b.id)!!["state"])
+    }
+
+    @Test fun hostCanSaveAfterReaderCancels() {
+        tap()
+        reader.stop()
+        accept(host)
+        assertThrows(Exception::class.java) { accept(reader) }
+        assertNull(ab.entry(b.id))
         assertEquals("verified", bb.entry(a.id)!!["state"])
     }
-    @Test fun staleProofAndConfirmationCannotCompleteANewAttempt() {
-        val a = testCrypto(); val b = testCrypto()
-        val ab = ContactBook(a, null) {}; val bb = ContactBook(b, null) {}
-        val oldReader = ContactPairing(ab, "Alice", true); val oldHost = ContactPairing(bb, "Bob", false)
-        val staleProof = oldHost.receiveHello(oldReader.hello())
-        oldHost.receiveReaderProof(oldReader.receiveHostProof(staleProof)); oldReader.approve()
-        val staleReceipt = oldReader.poll()
-        val r = ContactPairing(ab, "Alice", true); val h = ContactPairing(bb, "Bob", false)
-        assertThrows(Exception::class.java) { ContactPairing(ab, "Alice", true).receiveHostProof(staleProof) }
-        h.receiveReaderProof(r.receiveHostProof(h.receiveHello(r.hello())))
-        assertThrows(Exception::class.java) { h.receiveConfirmation(staleReceipt) }
-        h.stop(); assertThrows(Exception::class.java) { h.approve() }
+
+    @Test fun partialTransferAndStaleApprovalsCannotSave() {
+        val reply = host.handle(reader.reveal(host.handle(reader.hello())))
+        assertEquals("waiting", host.status()["state"])
+        host.interruptedHostTap()
+        host.responseRead()
+        assertEquals("stopped", host.status()["state"])
+        assertThrows(Exception::class.java) { accept(host) }
+        assertThrows(Exception::class.java) { accept(reader) }
+        reader.finishReader(reply)
+        assertThrows(Exception::class.java) { reader.approve("stale") }
+        assertNull(ab.entry(b.id))
+        assertNull(bb.entry(a.id))
     }
-    @Test fun interruptedPairingRestartsWithoutDuplicatesOrImplicitApproval() {
-        val a = testCrypto(); val b = testCrypto(); var disk: String? = null
-        val book = ContactBook(a, null) { disk = it }; val other = ContactBook(b, null) {}
-        val r = ContactPairing(book, "Alice", true); val h = ContactPairing(other, "Bob", false)
-        h.receiveReaderProof(r.receiveHostProof(h.receiveHello(r.hello()))); r.approve(); r.stop()
-        val recovered = ContactBook(a, disk) { disk = it }
-        val retry = ContactPairing(recovered, "Alice", true); val host = ContactPairing(other, "Bob", false)
-        host.receiveReaderProof(retry.receiveHostProof(host.receiveHello(retry.hello())))
-        assertEquals(false, retry.status()["approved"])
-        assertEquals(1, (recovered.snapshot()["contacts"] as List<*>).size)
+
+    @Test fun replacementOfCommitmentIdentityOrSignedProofIsRejected() {
+        val hello = reader.hello()
+        val offer = host.handle(hello)
+        assertThrows(Exception::class.java) { host.handle(hello) }
+        val reveal = reader.reveal(offer)
+        val changed = (reveal["identity"] as Map<*, *>) + ("name" to "Mallory")
+        assertThrows(Exception::class.java) { host.handle(reveal + ("identity" to changed)) }
+        val oldProof = host.handle(reveal)
+        val otherReader = ContactPairing(ab, "Alice", true)
+        val otherHost = ContactPairing(bb, "Bob", false)
+        val newReveal = otherReader.reveal(otherHost.handle(otherReader.hello()))
+        assertThrows(Exception::class.java) { otherHost.handle(newReveal + ("proof" to reveal["proof"])) }
+        assertThrows(Exception::class.java) { otherReader.finishReader(oldProof) }
+        assertNull(ab.entry(b.id))
+        assertNull(bb.entry(a.id))
     }
+
+    @Test fun anOlderProtocolRequiresAnUpdate() {
+        assertThrows(Exception::class.java) { host.handle(mapOf("type" to "hello")) }
+        assertEquals("stopped", host.status()["state"])
+        assertNull(bb.entry(a.id))
+    }
+
     @Test fun apduBoundsAndChunkedRoundTrip() {
         val protocol = ContactApdu { it.reversedArray() }
         assertArrayEquals(byteArrayOf(0x90.toByte(), 0), protocol.respond(ContactApdu.SELECT))

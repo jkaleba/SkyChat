@@ -1,7 +1,7 @@
 package com.offlinegroupmessenger.offline_connectivity
 
 /** Bounded request/response ISO-DEP framing, separate from group-invitation AID. */
-internal class ContactApdu(private val exchange: (ByteArray) -> ByteArray) {
+internal class ContactApdu(private val responseRead: () -> Unit = {}, private val exchange: (ByteArray) -> ByteArray) {
     private var selected = false
     private var request = ByteArray(0)
     private var written = 0
@@ -24,6 +24,7 @@ internal class ContactApdu(private val exchange: (ByteArray) -> ByteArray) {
                     request = ByteArray(0); written = 0
                     byteArrayOf((response.size shr 8).toByte(), response.size.toByte()) + ok() }
                 0xB0 -> { require(command.size == 5 && length in 1..CHUNK && offset + length <= response.size)
+                    if (offset + length == response.size) responseRead()
                     response.copyOfRange(offset, offset + length) + ok() }
                 else -> error("Unsupported APDU")
             }

@@ -95,7 +95,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
     }
   }
 
-  Future<void> _openPairing({required bool reader}) async {
+  Future<void> _openPairing() async {
     final previousIds = {
       for (final c in snapshot?.contacts ?? const <SavedContact>[]) c.id,
     };
@@ -104,7 +104,6 @@ class _ContactsScreenState extends State<ContactsScreen> {
         builder: (_) => ContactPairingScreen(
           repository: widget.repository,
           username: _username,
-          reader: reader,
           twoTapPairing: widget.nfcReaderOnly,
         ),
       ),
@@ -127,15 +126,6 @@ class _ContactsScreenState extends State<ContactsScreen> {
       if ((counts[key] ?? 0) > 1 && !previousIds.contains(c.id)) {
         duplicate = c;
         break;
-      }
-    }
-    if (duplicate == null) {
-      for (final c in contacts.reversed) {
-        final key = c.name.trim().toLowerCase();
-        if ((counts[key] ?? 0) > 1) {
-          duplicate = c;
-          break;
-        }
       }
     }
     if (duplicate == null || !mounted) return;
@@ -315,35 +305,12 @@ class _ContactsScreenState extends State<ContactsScreen> {
             onTap: busy ? null : _editUsername,
           ),
         ),
-        Row(
-          children: [
-            if (!widget.nfcReaderOnly)
-              Expanded(
-                child: FilledButton.icon(
-                  onPressed: busy || snapshot == null
-                      ? null
-                      : () => _openPairing(reader: false),
-                  icon: const Icon(Icons.nfc),
-                  label: const Text('Share contact'),
-                ),
-              ),
-            if (!widget.nfcReaderOnly) const SizedBox(width: 8),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: busy || snapshot == null
-                    ? null
-                    : () => _openPairing(reader: true),
-                icon: const Icon(Icons.person_add),
-                label: const Text('Add contact'),
-              ),
-            ),
-          ],
+        FilledButton.icon(
+          onPressed: busy || snapshot == null ? null : _openPairing,
+          icon: const Icon(Icons.person_add),
+          label: const Text('Add contact'),
         ),
         const SizedBox(height: 12),
-        if (widget.nfcReaderOnly)
-          const Text(
-            'On Android choose Share contact. On iPhone choose Add contact, compare the codes on both phones, confirm, then tap again to finish.',
-          ),
         if (snapshot?.contacts.isEmpty == true)
           const Text(
             'No contacts yet. Add someone by touching your phones together.',
@@ -407,12 +374,10 @@ class ContactPairingScreen extends StatefulWidget {
     super.key,
     required this.repository,
     required this.username,
-    required this.reader,
     this.twoTapPairing = false,
   });
   final ContactRepository repository;
   final String username;
-  final bool reader;
   final bool twoTapPairing;
   @override
   State<ContactPairingScreen> createState() => _ContactPairingScreenState();
@@ -435,8 +400,10 @@ class _ContactPairingScreenState extends State<ContactPairingScreen>
   }
 
   Future<void> _start() => run(
-    () =>
-        widget.repository.startPairing(widget.username, reader: widget.reader),
+    () => widget.repository.startPairing(
+      widget.username,
+      reader: widget.twoTapPairing ? true : null,
+    ),
   );
 
   Future<void> poll() async {
@@ -452,7 +419,7 @@ class _ContactPairingScreenState extends State<ContactPairingScreen>
     }
   }
 
-  Future<void> run(Future<void> Function() action) async {
+  Future<void> run(Future<void> Function() action, {String? failure}) async {
     setState(() {
       busy = true;
       error = null;
@@ -464,9 +431,10 @@ class _ContactPairingScreenState extends State<ContactPairingScreen>
       if (mounted) {
         setState(
           () => error =
-              widget.twoTapPairing
-                  ? 'Pairing failed. Keep both phones unlocked, open Share contact on Android, and start again.'
-                  : 'Pairing failed. Enable NFC, keep both phones unlocked, and start again.',
+              failure ??
+              (widget.twoTapPairing
+                  ? 'Pairing failed. Keep both phones unlocked, open Add contact on both phones, and start again.'
+                  : 'Pairing failed. Enable NFC, keep both phones unlocked, and start again.'),
         );
       }
     } finally {
@@ -491,210 +459,111 @@ class _ContactPairingScreenState extends State<ContactPairingScreen>
     super.dispose();
   }
 
-  ({
-    IconData icon,
-    String title,
-    String description,
-    String touchStatus,
-    bool isError,
-    bool isComplete,
-  })
-  _statusSummary(String? state, bool approved, String? pairingError) {
-    final hasError = error != null || pairingError != null;
-    if (state == 'verified') {
-      return (
-        icon: Icons.check_circle_outline,
-        title: 'Contact verified and saved',
-        description:
-            'Both phones finished exchanging confirmations. You can stop touching and separate the phones now.',
-        touchStatus: 'You can stop touching the phones',
-        isError: false,
-        isComplete: true,
-      );
-    }
-    if (hasError || state == 'stopped') {
-      return (
-        icon: Icons.error_outline,
-        title: hasError ? 'Pairing failed' : 'Pairing stopped',
-        description:
-            error ??
-            pairingError ??
-            'NFC pairing was cancelled or timed out. Separate the phones and tap retry to start again.',
-        touchStatus: 'You can stop touching the phones',
-        isError: hasError,
-        isComplete: false,
-      );
-    }
-    if (state == 'confirm' && approved) {
-      return (
-        icon: Icons.hourglass_top,
-        title: 'Step 3 of 3 · Waiting for the other phone',
-        description: widget.twoTapPairing
-            ? 'Confirm the same code on Android, then hold the top of this iPhone near it again to exchange confirmations.'
-            : 'You confirmed on this phone. Keep both phones touching until the other person confirms so the receipt can be exchanged over NFC.',
-        touchStatus: widget.twoTapPairing
-            ? 'Tap the same Android phone again'
-            : 'Keep phones touching',
-        isError: false,
-        isComplete: false,
-      );
-    }
-    if (state == 'confirm') {
-      final peerName = pairing?['name'] ?? 'the other phone';
-      return (
-        icon: Icons.verified_user_outlined,
-        title: 'Step 2 of 3 · Compare verification code',
-        description: widget.twoTapPairing
-            ? 'Connected with $peerName. Separate the phones, compare the full code on both screens, and confirm on both. Then tap again to save the contact.'
-            : 'Connected with $peerName. Keep both phones touching while you compare the code below and tap confirm.',
-        touchStatus: widget.twoTapPairing
-            ? 'Compare codes before the second tap'
-            : 'Keep phones touching',
-        isError: false,
-        isComplete: false,
-      );
-    }
-    if (state == 'waiting') {
-      return (
-        icon: Icons.nfc,
-        title: 'Step 1 of 3 · Waiting for NFC tap',
-        description: widget.twoTapPairing
-            ? 'On Android open Share contact. Hold the top of this iPhone near the Android NFC antenna. Finish both taps within 60 seconds.'
-            : widget.reader
-            ? 'Hold the backs of both phones together to receive their contact. Pairing expires after 60 seconds.'
-            : 'Hold the backs of both phones together to share your contact (${widget.username}). Pairing expires after 60 seconds.',
-        touchStatus: 'Hold phones together',
-        isError: false,
-        isComplete: false,
-      );
-    }
-    return (
-      icon: Icons.nfc,
-      title: 'Starting NFC pairing…',
-      description: 'Preparing NFC session. Keep both phones unlocked.',
-      touchStatus: 'Get ready to hold phones together',
-      isError: false,
-      isComplete: false,
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final state = pairing?['state'] as String?;
-    final approved = pairing?['approved'] == true;
-    final pairingError = pairing?['error'] as String?;
-    final active = state == 'waiting' || state == 'confirm';
-    final summary = _statusSummary(state, approved, pairingError);
-    final scheme = Theme.of(context).colorScheme;
-    final cardColor = summary.isComplete
-        ? scheme.primaryContainer
-        : summary.isError
-        ? scheme.errorContainer
-        : scheme.surfaceContainerHighest;
-    final onCardColor = summary.isComplete
-        ? scheme.onPrimaryContainer
-        : summary.isError
-        ? scheme.onErrorContainer
-        : scheme.onSurface;
+    final state = pairing?['state'];
+    final name = pairing?['name'] as String? ?? 'this person';
+    final attempt = pairing?['attempt'] as String?;
+    final saved = state == 'verified';
+    final review = state == 'confirm';
+    final waitingForReceipt =
+        widget.twoTapPairing && pairing?['approved'] == true;
+    final stopped = state == 'stopped' || (error != null && !review);
+    final String title;
+    final String guidance;
+    if (saved) {
+      title = '$name is in your contacts';
+      guidance = 'Saved on this phone.';
+    } else if (stopped) {
+      title = 'Pairing stopped';
+      guidance =
+          error ??
+          pairing?['error'] as String? ??
+          'Start a new tap when you are ready.';
+    } else if (review && waitingForReceipt) {
+      title = 'Tap the same Android phone again';
+      guidance = 'Once both people confirm, touch the phones again to finish.';
+    } else if (review) {
+      title = widget.twoTapPairing
+          ? 'Compare your codes'
+          : 'Add $name to your contacts?';
+      guidance = widget.twoTapPairing
+          ? 'Separate the phones and compare the full code on both screens. Then tap again to finish.'
+          : 'When both screens show words, separate the phones. The words help you check who you tapped. Save only if all four match in the same order.';
+    } else {
+      title = 'Touch the phones together';
+      guidance =
+          'Open Contacts and tap Add contact on the other phone too. Hold the backs of the unlocked phones together.';
+    }
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.reader ? 'Add contact' : 'Share contact'),
-      ),
+      appBar: AppBar(title: const Text('Add contact')),
       body: ListView(
         padding: const EdgeInsets.all(20),
         children: [
-          Card(
-            color: cardColor,
-            child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Icon(summary.icon, color: onCardColor),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Text(
-                          summary.title,
-                          style: Theme.of(
-                            context,
-                          ).textTheme.titleMedium?.copyWith(color: onCardColor),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    summary.description,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.bodyMedium?.copyWith(color: onCardColor),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Icon(
-                        summary.isComplete || !active
-                            ? Icons.pan_tool_alt_outlined
-                            : Icons.touch_app_outlined,
-                        size: 18,
-                        color: onCardColor,
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          summary.touchStatus,
-                          style: Theme.of(
-                            context,
-                          ).textTheme.labelLarge?.copyWith(color: onCardColor),
-                        ),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
+          Semantics(
+            liveRegion: true,
+            header: true,
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.headlineSmall,
             ),
           ),
           const SizedBox(height: 12),
-          if (!active && state != 'verified')
-            FilledButton.icon(
-              onPressed: busy ? null : _start,
-              icon: const Icon(Icons.nfc),
-              label: Text(
-                widget.reader ? 'Retry add contact' : 'Retry share contact',
+          Text(guidance),
+          if (review && !waitingForReceipt) ...[
+            const SizedBox(height: 16),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Text(
+                  pairing!['code'] as String,
+                  style: Theme.of(context).textTheme.titleLarge,
+                ),
               ),
             ),
-          if (state == 'confirm') ...[
-            Text(
-              'Contact: ${pairing!['name']}',
-              style: Theme.of(context).textTheme.titleSmall,
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'Compare this code on both phones. Confirm only if the full code matches.',
-            ),
-            const SizedBox(height: 8),
-            SelectableText(
-              pairing!['code'] as String,
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
+            if (error != null)
+              Text(
+                error!,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
             const SizedBox(height: 12),
             FilledButton(
-              onPressed: busy || approved
+              onPressed: busy
                   ? null
-                  : () => run(widget.repository.approvePairing),
+                  : () => run(
+                      () => widget.repository.approvePairing(attempt),
+                      failure: 'Could not save this contact. Try again.',
+                    ),
               child: Text(
-                approved
-                    ? 'Waiting for the other confirmation'
-                    : 'Codes match — confirm contact',
+                widget.twoTapPairing
+                    ? 'Codes match'
+                    : 'Words match, save contact',
               ),
             ),
           ],
-          if (active)
+          if (stopped)
+            FilledButton(
+              onPressed: busy ? null : _start,
+              child: const Text('Try again'),
+            ),
+          if (saved)
+            FilledButton(
+              onPressed: () => Navigator.maybePop(context),
+              child: const Text('Done'),
+            ),
+          if (!saved && !stopped)
             TextButton(
-              onPressed: busy ? null : () => run(widget.repository.stopPairing),
-              child: const Text('Cancel pairing'),
+              onPressed: busy
+                  ? null
+                  : () async {
+                      await run(widget.repository.stopPairing);
+                      if (context.mounted) await Navigator.maybePop(context);
+                    },
+              child: Text(
+                review && !widget.twoTapPairing
+                    ? 'Cancel without saving'
+                    : 'Cancel pairing',
+              ),
             ),
         ],
       ),

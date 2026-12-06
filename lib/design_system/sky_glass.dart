@@ -1,6 +1,18 @@
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'sky_tokens.dart';
+
+SystemUiOverlayStyle _skySystemBars(BuildContext context) {
+  final dark = SkyTokens.dark(context);
+  return (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark)
+      .copyWith(
+        statusBarColor: Colors.transparent,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarDividerColor: Colors.transparent,
+        systemNavigationBarContrastEnforced: false,
+      );
+}
 
 class SkyBackground extends StatelessWidget {
   const SkyBackground({super.key, required this.child, this.atmosphere = true});
@@ -139,14 +151,17 @@ class SkyScaffold extends StatelessWidget {
   final bool atmosphere;
 
   @override
-  Widget build(BuildContext context) => SkyBackground(
-    atmosphere: atmosphere,
-    child: Scaffold(
-      backgroundColor: Colors.transparent,
-      appBar: appBar,
-      body: body,
-      bottomNavigationBar: bottomNavigationBar,
-      extendBody: bottomNavigationBar != null,
+  Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
+    value: _skySystemBars(context),
+    child: SkyBackground(
+      atmosphere: atmosphere,
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: appBar,
+        body: body,
+        bottomNavigationBar: bottomNavigationBar,
+        extendBody: bottomNavigationBar != null,
+      ),
     ),
   );
 }
@@ -175,6 +190,7 @@ class SkyAppBar extends StatelessWidget implements PreferredSizeWidget {
     actions: actions,
     centerTitle: centerTitle,
     toolbarHeight: height,
+    systemOverlayStyle: _skySystemBars(context),
     leading:
         leading ??
         (ModalRoute.of(context)?.impliesAppBarDismissal == true

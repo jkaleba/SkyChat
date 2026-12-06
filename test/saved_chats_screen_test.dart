@@ -34,6 +34,43 @@ Future<ChatHistoryRepository> seedHistory(MemoryHistoryStorage storage) async {
 }
 
 void main() {
+  testWidgets('delete one saved chat directly from the list', (tester) async {
+    final storage = MemoryHistoryStorage();
+    final history = await seedHistory(storage);
+    history.setDraft('other', 'Weekend', false, 'Keep this draft');
+    await history.flush();
+    await tester.pumpWidget(
+      MaterialApp(home: SavedChatsScreen(history: history)),
+    );
+    await tester.pumpAndSettle();
+
+    final deleteGroup = find.byTooltip(
+      'Delete saved conversation: Private group',
+    );
+    await tester.tap(deleteGroup);
+    await tester.pumpAndSettle();
+    expect(find.text('Delete “Private group”?'), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(history.conversations, hasLength(2));
+
+    await tester.tap(deleteGroup);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('Saved conversations'), findsOneWidget);
+    expect(find.text('Private group'), findsNothing);
+    expect(find.text('Weekend'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    history.dispose();
+
+    final reopened = ChatHistoryRepository(storage);
+    await reopened.ready;
+    expect(reopened.conversations.single.id, 'other');
+    expect(reopened.conversations.single.draft, 'Keep this draft');
+    reopened.dispose();
+  });
+
   testWidgets(
     'a failed deletion stays visible and can be retried without claiming success',
     (tester) async {

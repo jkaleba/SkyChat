@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../design_system/sky_glass.dart';
+import '../../design_system/sky_tokens.dart';
 import 'package:flutter/services.dart';
 import 'package:offline_connectivity/offline_connectivity.dart';
 import 'package:qr_flutter/qr_flutter.dart';
@@ -97,7 +99,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             callCapable: defaultTargetPlatform != TargetPlatform.iOS,
           ),
         );
-    _calls = CallController(_chat.transport, contacts: widget.contacts)..addListener(_callChanged);
+    _calls = CallController(_chat.transport, contacts: widget.contacts)
+      ..addListener(_callChanged);
     WidgetsBinding.instance.addObserver(this);
     _chat.addListener(_membershipChanged);
     _incomingMessages = _chat.transport.incoming.listen(_onIncomingMessage);
@@ -241,6 +244,44 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ? _openContacts
                 : null,
             openCall: _iosPrototype ? null : _openCall,
+            groupActions: (_) => ListenableBuilder(
+              listenable: _uiRevision,
+              builder: (context, _) =>
+                  _connection.status != GroupStatus.connected
+                  ? const SizedBox.shrink()
+                  : Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (_connection.isHost &&
+                            (!_connection.privateGroup ||
+                                (_capabilities?.canShareNfc ?? false))) ...[
+                          const SizedBox(height: 20),
+                          Text(
+                            'Invite nearby',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          SkyGlassSurface(
+                            padding: const EdgeInsets.all(12),
+                            child: Column(children: _buildHostInvitations()),
+                          ),
+                        ],
+                        const SizedBox(height: 16),
+                        OutlinedButton.icon(
+                          onPressed: _canCancel ? _disconnect : null,
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: Theme.of(
+                              context,
+                            ).colorScheme.error,
+                          ),
+                          icon: const Icon(Icons.logout),
+                          label: Text(
+                            _connection.isHost ? 'End group' : 'Leave group',
+                          ),
+                        ),
+                      ],
+                    ),
+            ),
             removePrivateMember: _removePrivateMember,
           ),
         ),
@@ -256,29 +297,35 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (_) => ListenableBuilder(
           listenable: Listenable.merge([_uiRevision, _chat]),
-          builder: (context, _) => Scaffold(
-            appBar: AppBar(
-              title: Row(
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(8),
-                    child: Image.asset(
-                      'assets/images/logo.png',
-                      width: 28,
-                      height: 28,
-                      fit: BoxFit.cover,
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  const Flexible(
-                    child: Text(
-                      'Create a group',
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                ],
-              ),
+          builder: (context, _) => SkyScaffold(
+            appBar: const SkyAppBar(
+              title: Text('Create group'),
+              centerTitle: true,
             ),
+            bottomNavigationBar: _connection.status == GroupStatus.connected
+                ? null
+                : SafeArea(
+                    minimum: const EdgeInsets.fromLTRB(16, 8, 16, 18),
+                    child: SkyGlassSurface(
+                      floating: true,
+                      radius: SkyTokens.pill,
+                      padding: const EdgeInsets.all(4),
+                      child: FilledButton(
+                        onPressed: _canStart
+                            ? () => _run(() async {
+                                final token = _chat.configureGroup(
+                                  privateGroup: _privateMode,
+                                );
+                                await widget.connectivity.createGroup(
+                                  privateGroup: _privateMode,
+                                  admissionToken: token,
+                                );
+                              })
+                            : null,
+                        child: const Text('Create a group'),
+                      ),
+                    ),
+                  ),
             body: SafeArea(
               child: Center(
                 child: ConstrainedBox(
@@ -441,7 +488,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (_connection.isHost && _connection.status == GroupStatus.connected) {
       final leave = await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => SkyDialog(
           title: const Text('End this group?'),
           content: const Text(
             'Everyone will lose their connection to this host.',
@@ -532,7 +579,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     final confirm = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SkyDialog(
         title: const Text('Join this group?'),
         content: Text(
           'Connect to ${invitation.privateGroup ? 'this private NFC group' : invitation.networkName}? Keep the host nearby with its group open.',
@@ -650,8 +697,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       MaterialPageRoute(
         builder: (_) => ListenableBuilder(
           listenable: Listenable.merge([_uiRevision, _chat]),
-          builder: (context, _) => Scaffold(
-            appBar: AppBar(title: const Text('Join a group')),
+          builder: (context, _) => SkyScaffold(
+            appBar: SkyAppBar(title: const Text('Join a group')),
             body: SafeArea(
               child: Center(
                 child: ConstrainedBox(
@@ -691,40 +738,43 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       listenable: _chat,
       builder: (context, _) => ListView(
         key: const PageStorageKey('groups-home'),
-        padding: const EdgeInsets.all(16),
+        padding: SkyTokens.page,
         children: [
+          Text('Groups', style: Theme.of(context).textTheme.displaySmall),
+          const SizedBox(height: 16),
+          if (!_occupied) ...[
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(
+                  child: SkyGlassButton(
+                    label: 'Create a group',
+                    icon: Icons.add,
+                    primary: true,
+                    onPressed: _canStart ? _openCreateGroup : null,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: SkyGlassButton(
+                    label: 'Join a group',
+                    icon: Icons.radar,
+                    onPressed: _canStart ? _openJoinGroup : null,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 24),
+          ],
           _buildCurrentConversation(context),
           if (!_ready ||
               _error != null ||
               _connection.status != GroupStatus.idle)
             _buildConnectionCard(context),
-          if (!_occupied) ...[
-            Text(
-              'Chat with nearby people',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            _buildEntryCard(
-              title: 'Create a group',
-              subtitle: 'Start a conversation and invite others.',
-              icon: Icons.add,
-              onTap: _canStart ? _openCreateGroup : null,
-            ),
-            _buildEntryCard(
-              title: 'Join a group',
-              subtitle: 'Find a host nearby or use an invitation.',
-              icon: Icons.group_add_outlined,
-              onTap: _canStart ? _openJoinGroup : null,
-            ),
-          ] else if (_connection.status == GroupStatus.connected)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 12),
-              child: Text(
-                'Disconnect before creating or joining another group.',
-              ),
-            ),
+          if (_connection.status == GroupStatus.connected)
+            const Text('Disconnect before creating or joining another group.'),
           if (_history != null) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 8),
             _buildSavedConversations(context),
           ],
         ],
@@ -737,16 +787,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required String subtitle,
     required IconData icon,
     required VoidCallback? onTap,
-  }) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
-    child: ListTile(
-      enabled: onTap != null,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      leading: Icon(icon),
-      title: Text(title),
-      subtitle: Text(subtitle),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: onTap,
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 8),
+    child: SkyGlassSurface(
+      child: SkyGroupTile(
+        icon: icon,
+        title: Text(title),
+        subtitle: Text(subtitle),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: onTap,
+      ),
     ),
   );
 
@@ -758,32 +808,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       if (!_ready || _error != null || _connection.status != GroupStatus.idle)
         _buildConnectionCard(context),
       if (!_occupied) ...[
-        const Text(
-          'Keep Wi-Fi on. Ask someone nearby to create a group and keep it open.',
+        const SkyOrb(Icons.radar, size: 152),
+        const SizedBox(height: 12),
+        Center(
+          child: SkyStatus(
+            _connection.status == GroupStatus.discovering
+                ? 'Searching nearby'
+                : 'Nearby groups',
+            ready: _connection.wifiEnabled,
+          ),
         ),
         const SizedBox(height: 12),
-        _buildEntryCard(
-          title: 'Find nearby groups',
-          subtitle: 'Search for groups hosted on another Android phone.',
-          icon: Icons.search,
-          onTap: _canStart ? _findNearby : null,
-        ),
-        if (_capabilities?.canJoinQr ?? false)
-          _buildEntryCard(
-            title: 'Scan group QR code',
-            subtitle: 'Ask the host of a public group to show its QR code.',
-            icon: Icons.qr_code_scanner,
-            onTap: _canStart ? _scanInvitation : null,
-          ),
-        if (_capabilities?.canJoinNfc ?? false)
-          _buildEntryCard(
-            title: 'Join group by NFC',
-            subtitle: 'Read a group invitation from a nearby phone.',
-            icon: Icons.nfc,
-            onTap: _canStart ? () => _nfcInvitation(sharing: false) : null,
-          ),
-        const Text(
-          'Private groups require a contact verified by NFC. You can add contacts in the Contacts tab.',
+        SkyGlassButton(
+          label: 'Find nearby groups',
+          icon: Icons.refresh,
+          onPressed: _canStart ? _findNearby : null,
         ),
         const SizedBox(height: 16),
         Text(
@@ -792,6 +831,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         ),
         const SizedBox(height: 8),
         _buildNearbyResults(context),
+        const SizedBox(height: 20),
+        if (_capabilities?.canJoinQr ?? false)
+          _buildEntryCard(
+            title: 'Scan group QR code',
+            subtitle: 'Scan an invitation from a public group.',
+            icon: Icons.qr_code_scanner,
+            onTap: _canStart ? _scanInvitation : null,
+          ),
+        if (_capabilities?.canJoinNfc ?? false)
+          _buildEntryCard(
+            title: 'Join group by NFC',
+            subtitle: 'Read an invitation from a nearby phone.',
+            icon: Icons.nfc,
+            onTap: _canStart ? () => _nfcInvitation(sharing: false) : null,
+          ),
+        const SizedBox(height: 8),
+        const Text('Verify a contact by NFC to join their private group.'),
       ],
       if (_running)
         const Padding(
@@ -803,30 +859,84 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   Widget _buildSavedConversations(BuildContext context) {
     final history = _history!;
+    void open() => Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) =>
+            SavedChatsScreen(history: history, contacts: widget.contacts),
+      ),
+    );
     return ListenableBuilder(
       listenable: history,
-      builder: (context, _) => Card(
-        margin: const EdgeInsets.only(bottom: 12),
-        child: ListTile(
-          leading: const Icon(Icons.history),
-          title: const Text('Saved conversations'),
-          subtitle: Text(
-            history.loading
-                ? 'Loading saved conversations…'
-                : history.error != null
-                ? 'History needs attention. Tap to retry or manage saved data.'
-                : '${history.conversations.length} saved on this phone',
+      builder: (context, _) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: GestureDetector(
+                  onTap: open,
+                  child: Text(
+                    'Saved conversations',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+              ),
+              TextButton(onPressed: open, child: const Text('See all')),
+            ],
           ),
-          trailing: Icon(
-            history.error == null ? Icons.chevron_right : Icons.error_outline,
-          ),
-          onTap: () => Navigator.of(context).push(
-            MaterialPageRoute<void>(
-              builder: (_) =>
-                  SavedChatsScreen(history: history, contacts: widget.contacts),
+          if (history.loading ||
+              history.error != null ||
+              history.conversations.isEmpty)
+            SkyGlassSurface(
+              child: SkyGroupTile(
+                icon: history.error == null
+                    ? Icons.history
+                    : Icons.error_outline,
+                title: Text(
+                  history.loading
+                      ? 'Loading saved conversations…'
+                      : history.error != null
+                      ? 'History needs attention. Tap to manage saved data.'
+                      : '0 saved on this phone',
+                ),
+                onTap: open,
+              ),
+            )
+          else
+            SkyGlassSurface(
+              child: Column(
+                children: [
+                  for (final (index, conversation)
+                      in history.conversations.take(3).indexed) ...[
+                    if (index > 0) const Divider(height: 1, indent: 64),
+                    SkyGroupTile(
+                      icon: conversation.privateGroup
+                          ? Icons.lock_outline
+                          : Icons.forum_outlined,
+                      title: Text(conversation.title),
+                      subtitle: Text(
+                        conversation.draft.isNotEmpty
+                            ? 'Draft: ${conversation.draft}'
+                            : conversation.messages.lastOrNull?.message.text ??
+                                  'No saved messages',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => SavedConversationScreen(
+                            history: history,
+                            conversationId: conversation.id,
+                            contacts: widget.contacts,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ),
-          ),
-        ),
+        ],
       ),
     );
   }
@@ -871,60 +981,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             if (ready &&
                 _connection.status == GroupStatus.connected &&
                 _connection.isHost) ...[
-              const SizedBox(height: 8),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  if (_capabilities?.canShareNfc ?? false)
-                    OutlinedButton.icon(
-                      onPressed: _running
-                          ? null
-                          : () => _nfcInvitation(sharing: true),
-                      icon: const Icon(Icons.nfc),
-                      label: const Text('Invite iPhone by NFC'),
-                    ),
-                  if (!_connection.privateGroup)
-                    OutlinedButton.icon(
-                      onPressed: _running ? null : _showInvitation,
-                      icon: const Icon(Icons.qr_code),
-                      label: const Text('Show group QR code'),
-                    ),
-                ],
-              ),
-              if (_invitation != null && !_connection.privateGroup) ...[
-                const SizedBox(height: 12),
-                Center(
-                  child: Semantics(
-                    label: 'Group invitation QR code',
-                    child: ExcludeSemantics(
-                      child: QrImageView(
-                        data: _invitation!.encode(),
-                        size: 240,
-                        padding: const EdgeInsets.all(16),
-                        backgroundColor: Colors.white,
-                        eyeStyle: const QrEyeStyle(
-                          eyeShape: QrEyeShape.square,
-                          color: Colors.black,
-                        ),
-                        dataModuleStyle: const QrDataModuleStyle(
-                          dataModuleShape: QrDataModuleShape.square,
-                          color: Colors.black,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const Text(
-                  'Only show this code to people joining your group. It contains the Wi-Fi password.',
-                ),
-                TextButton(
-                  onPressed: () => setState(() {
-                    _invitation = null;
-                  }),
-                  child: const Text('Hide QR code'),
-                ),
-              ],
+              ..._buildHostInvitations(),
             ],
             if (ready && _connection.status != GroupStatus.idle)
               Align(
@@ -943,6 +1000,61 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       ),
     );
   }
+
+  List<Widget> _buildHostInvitations() => [
+    const SizedBox(height: 8),
+    Wrap(
+      spacing: 8,
+      runSpacing: 8,
+      children: [
+        if (_capabilities?.canShareNfc ?? false)
+          OutlinedButton.icon(
+            onPressed: _running ? null : () => _nfcInvitation(sharing: true),
+            icon: const Icon(Icons.nfc),
+            label: const Text('Invite iPhone by NFC'),
+          ),
+        if (!_connection.privateGroup)
+          OutlinedButton.icon(
+            onPressed: _running ? null : _showInvitation,
+            icon: const Icon(Icons.qr_code),
+            label: const Text('Show group QR code'),
+          ),
+      ],
+    ),
+    if (_invitation != null && !_connection.privateGroup) ...[
+      const SizedBox(height: 12),
+      Center(
+        child: Semantics(
+          label: 'Group invitation QR code',
+          child: ExcludeSemantics(
+            child: QrImageView(
+              data: _invitation!.encode(),
+              size: 240,
+              padding: const EdgeInsets.all(16),
+              backgroundColor: Colors.white,
+              eyeStyle: const QrEyeStyle(
+                eyeShape: QrEyeShape.square,
+                color: Colors.black,
+              ),
+              dataModuleStyle: const QrDataModuleStyle(
+                dataModuleShape: QrDataModuleShape.square,
+                color: Colors.black,
+              ),
+            ),
+          ),
+        ),
+      ),
+      const Text(
+        'Only show this code to people joining your group. It contains the Wi-Fi password.',
+      ),
+      TextButton(
+        onPressed: () => setState(() {
+          _invitation = null;
+        }),
+        child: const Text('Hide QR code'),
+      ),
+    ],
+  ];
 
   Widget _buildCurrentConversation(BuildContext context) {
     return Column(
@@ -970,12 +1082,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   : (isPrivate
                         ? 'Private group · Tap to open chat'
                         : 'Public group · Tap to open chat');
-              return Card(
-                margin: const EdgeInsets.only(bottom: 12),
-                child: ListTile(
-                  leading: CircleAvatar(
-                    child: Icon(isPrivate ? Icons.lock : Icons.groups),
-                  ),
+              return SkyGlassSurface(
+                child: SkyGroupTile(
+                  icon: isPrivate ? Icons.lock_outline : Icons.explore_outlined,
                   title: Text(
                     isConnected
                         ? (isPrivate
@@ -990,20 +1099,23 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  trailing: const Icon(Icons.chat_bubble_outline),
+                  trailing: MediaQuery.textScalerOf(context).scale(14) > 20
+                      ? IconButton(
+                          tooltip: 'Open chat',
+                          onPressed: _openChat,
+                          icon: const Icon(Icons.chevron_right),
+                        )
+                      : SkyGlassButton(
+                          label: 'Open chat',
+                          primary: true,
+                          onPressed: _openChat,
+                        ),
                   onTap: _openChat,
                 ),
               );
             },
           ),
-          if (_capabilities?.platform == 'android') ...[
-            FilledButton.icon(
-              onPressed: _openChat,
-              icon: const Icon(Icons.chat_bubble_outline),
-              label: const Text('Open chat'),
-            ),
-            const SizedBox(height: 12),
-          ],
+          const SizedBox(height: 12),
         ],
       ],
     );
@@ -1172,7 +1284,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   Widget _buildCreateGroupContent(BuildContext context) {
     final ready = _ready;
     final occupied = _occupied;
-    final canStart = _canStart;
     return ListView(
       key: const PageStorageKey('create-group'),
       padding: const EdgeInsets.all(24),
@@ -1195,29 +1306,56 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             _connection.status == GroupStatus.discovering)
           _buildConnectionCard(context),
         if (ready && !occupied) ...[
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              for (final private in [false, true])
-                ChoiceChip(
-                  avatar: Icon(private ? Icons.lock_outline : Icons.public),
-                  label: Text(private ? 'Private' : 'Public'),
-                  selected: _privateMode == private,
-                  onSelected: _running
-                      ? null
-                      : (_) => setState(() {
-                          _privateMode = private;
-                          _modeSelected = true;
-                        }),
-                ),
-            ],
+          SkyGlassSurface(
+            padding: const EdgeInsets.all(4),
+            radius: SkyTokens.pill,
+            child: Row(
+              children: [
+                for (final private in [false, true])
+                  Expanded(
+                    child: Semantics(
+                      selected: _privateMode == private,
+                      child: SkyGlassButton(
+                        label: private ? 'Private' : 'Public',
+                        icon: MediaQuery.textScalerOf(context).scale(14) > 20
+                            ? null
+                            : private
+                            ? Icons.lock_outline
+                            : Icons.public,
+                        primary: _privateMode == private,
+                        onPressed: _running
+                            ? null
+                            : () => setState(() {
+                                _privateMode = private;
+                                _modeSelected = true;
+                              }),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
-          const SizedBox(height: 8),
-          Text(
-            _privateMode
-                ? 'Nearby users see an anonymous group label. Verified contacts join automatically after connecting.'
-                : 'Listed for nearby app users. Join through discovery, QR or NFC. Chat is not yet encrypted.',
+          const SizedBox(height: 16),
+          const SkyGlassSurface(
+            child: Column(
+              children: [
+                SkyGroupTile(
+                  icon: Icons.public,
+                  title: Text('Public nearby group'),
+                  subtitle: Text(
+                    'Discoverable nearby. People can also join using QR or NFC.',
+                  ),
+                ),
+                Divider(height: 1, indent: 64),
+                SkyGroupTile(
+                  icon: Icons.verified_user_outlined,
+                  title: Text('Private & verified'),
+                  subtitle: Text(
+                    'The host stays anonymous in discovery. Verified contacts join after authentication.',
+                  ),
+                ),
+              ],
+            ),
           ),
           const SizedBox(height: 8),
           const Text(
@@ -1225,21 +1363,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           ),
           const SizedBox(height: 12),
         ],
-        if (_connection.status != GroupStatus.connected)
-          FilledButton(
-            onPressed: canStart
-                ? () => _run(() async {
-                    final token = _chat.configureGroup(
-                      privateGroup: _privateMode,
-                    );
-                    await widget.connectivity.createGroup(
-                      privateGroup: _privateMode,
-                      admissionToken: token,
-                    );
-                  })
-                : null,
-            child: const Text('Create a group'),
-          ),
         if (_running)
           const Padding(
             padding: EdgeInsets.symmetric(vertical: 8),
@@ -1263,25 +1386,45 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           unawaited(widget.background.moveToBackground());
         }
       },
-      child: Scaffold(
-        appBar: AppBar(
-          title: Row(
+      child: SkyScaffold(
+        appBar: SkyAppBar(
+          title: const Row(
             children: [
-              ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Image.asset(
-                  'assets/images/logo.png',
-                  width: 28,
-                  height: 28,
-                  fit: BoxFit.cover,
-                ),
+              CircleAvatar(
+                radius: 16,
+                child: Icon(Icons.wb_twilight, size: 18),
               ),
-              const SizedBox(width: 10),
-              const Flexible(
-                child: Text('SkyChat', overflow: TextOverflow.ellipsis),
-              ),
+              SizedBox(width: 8),
+              Flexible(child: Text('SkyChat', overflow: TextOverflow.ellipsis)),
             ],
           ),
+          actions: [
+            if (MediaQuery.sizeOf(context).width > 345 &&
+                MediaQuery.textScalerOf(context).scale(12) < 19)
+              SkyStatus(
+                _connection.status == GroupStatus.connected
+                    ? 'Connected'
+                    : _ready && _connection.wifiEnabled
+                    ? 'Nearby ready'
+                    : 'Offline',
+                ready: _connection.wifiEnabled && _ready,
+              ),
+            const SizedBox(width: 8),
+            IconButton(
+              tooltip: 'Profile and settings',
+              onPressed: () => _openContacts(),
+              icon: CircleAvatar(
+                radius: 18,
+                child: Text(
+                  _username.trim().isEmpty
+                      ? '?'
+                      : _username.trim().characters.first.toUpperCase(),
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+          ],
         ),
         body: SafeArea(
           child: Center(
@@ -1308,7 +1451,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
         ),
-        bottomNavigationBar: NavigationBar(
+        bottomNavigationBar: SkyNavigationBar(
           selectedIndex: _selectedIndex,
           onDestinationSelected: (index) {
             setState(() => _selectedIndex = index);

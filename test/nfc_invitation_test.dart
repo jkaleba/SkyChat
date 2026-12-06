@@ -218,6 +218,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Enable NFC in settings.'), findsOneWidget);
     expect(find.text('Retry NFC'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.textContaining('Public groups also support QR'),
+      100,
+    );
     expect(
       find.textContaining('Public groups also support QR'),
       findsOneWidget,

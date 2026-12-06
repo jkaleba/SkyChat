@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../../design_system/sky_glass.dart';
+import '../../design_system/sky_message.dart';
+import '../../design_system/sky_tokens.dart';
 import '../../core/contacts/contact_repository.dart';
 import '../../core/calling/call_controller.dart';
 
@@ -25,6 +28,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   ContactSnapshot? snapshot;
   String _username = 'Guest';
   String? error;
+  String _query = '';
   bool busy = false;
   @override
   void initState() {
@@ -69,7 +73,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
     final field = TextEditingController(text: _username);
     final value = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SkyDialog(
         title: const Text('Your username'),
         content: TextField(controller: field, maxLength: 32, autofocus: true),
         actions: [
@@ -133,7 +137,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
     final field = TextEditingController(text: target.name);
     final newName = await showDialog<String>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SkyDialog(
         title: const Text('Duplicate contact name'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -184,7 +188,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
   Future<bool> confirm(String title, String message) async =>
       await showDialog<bool>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => SkyDialog(
           title: Text(title),
           content: Text(message),
           actions: [
@@ -205,7 +209,7 @@ class _ContactsScreenState extends State<ContactsScreen> {
       final field = TextEditingController(text: contact.name);
       final value = await showDialog<String>(
         context: context,
-        builder: (context) => AlertDialog(
+        builder: (context) => SkyDialog(
           title: const Text('Contact name'),
           content: TextField(controller: field, maxLength: 32, autofocus: true),
           actions: [
@@ -271,30 +275,111 @@ class _ContactsScreenState extends State<ContactsScreen> {
               },
       ),
     ];
+    final contacts = (snapshot?.contacts ?? const <SavedContact>[])
+        .where((contact) => contact.name.toLowerCase().contains(_query))
+        .toList();
     final body = ListView(
-      padding: const EdgeInsets.all(16),
+      padding: SkyTokens.page,
       children: [
-        if (widget.embedded)
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Contacts',
-                  style: Theme.of(context).textTheme.headlineSmall,
-                ),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Contacts',
+                style: Theme.of(context).textTheme.displaySmall,
               ),
-              ...actions,
-            ],
-          ),
+            ),
+            SkyGlassButton(
+              onPressed: busy || snapshot == null ? null : _openPairing,
+              icon: Icons.nfc,
+              label: 'Add contact',
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SkyTextField(
+          label: 'Search contacts',
+          icon: Icons.search,
+          onChanged: (value) =>
+              setState(() => _query = value.trim().toLowerCase()),
+        ),
+        const SizedBox(height: 20),
         if (error != null)
           Text(
             error!,
             style: TextStyle(color: Theme.of(context).colorScheme.error),
           ),
-        Card(
-          margin: const EdgeInsets.only(bottom: 12),
+        if (snapshot == null && error == null) const LinearProgressIndicator(),
+        if (snapshot != null && contacts.isEmpty)
+          SkyEmptyState(
+            _query.isEmpty
+                ? 'No contacts yet. Tap Add contact to pair by NFC.'
+                : 'No contacts match your search.',
+            icon: Icons.people_outline,
+          ),
+        if (contacts.isNotEmpty)
+          SkyGlassSurface(
+            child: Column(
+              children: [
+                for (final (index, contact) in contacts.indexed) ...[
+                  if (index > 0) const Divider(height: 1, indent: 66),
+                  SkyMemberTile(
+                    name: contact.name,
+                    blocked: contact.trust == ContactTrust.blocked,
+                    subtitle: switch (contact.trust) {
+                      ContactTrust.pending =>
+                        'Pairing incomplete — repeat NFC on both phones',
+                      ContactTrust.verified =>
+                        widget.calls?.availability(contact.id) ??
+                            'Verified by NFC',
+                      ContactTrust.blocked =>
+                        'Blocked — delete to allow a new NFC pairing',
+                    },
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (contact.trust == ContactTrust.verified &&
+                            widget.calls != null)
+                          IconButton(
+                            tooltip: 'Call',
+                            icon: const Icon(Icons.call),
+                            onPressed:
+                                busy ||
+                                    widget.calls!.hasCall ||
+                                    widget.calls!.peerFor(contact.id) == null
+                                ? null
+                                : () => widget.calls!.dial(contact.id),
+                          ),
+                        PopupMenuButton<String>(
+                          enabled: !busy,
+                          onSelected: (value) => change(contact, value),
+                          itemBuilder: (_) => [
+                            const PopupMenuItem(
+                              value: 'rename',
+                              child: Text('Rename'),
+                            ),
+                            if (contact.trust != ContactTrust.blocked)
+                              const PopupMenuItem(
+                                value: 'block',
+                                child: Text('Block'),
+                              ),
+                            const PopupMenuItem(
+                              value: 'delete',
+                              child: Text('Delete'),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 24),
+        SkyGlassSurface(
           child: ListTile(
-            leading: const Icon(Icons.badge_outlined),
+            leading: const CircleAvatar(child: Icon(Icons.badge_outlined)),
             title: const Text('Your username'),
             subtitle: Text(_username),
             trailing: IconButton(
@@ -305,65 +390,13 @@ class _ContactsScreenState extends State<ContactsScreen> {
             onTap: busy ? null : _editUsername,
           ),
         ),
-        FilledButton.icon(
-          onPressed: busy || snapshot == null ? null : _openPairing,
-          icon: const Icon(Icons.person_add),
-          label: const Text('Add contact'),
-        ),
-        const SizedBox(height: 12),
-        if (snapshot?.contacts.isEmpty == true)
-          const Text(
-            'No contacts yet. Add someone by touching your phones together.',
-          ),
-        for (final contact in snapshot?.contacts ?? <SavedContact>[])
-          ListTile(
-            leading: Icon(
-              contact.trust == ContactTrust.blocked
-                  ? Icons.block
-                  : Icons.person,
-            ),
-            title: Text(contact.name),
-            subtitle: Text(switch (contact.trust) {
-              ContactTrust.pending =>
-                'Pairing incomplete — repeat NFC on both phones',
-              ContactTrust.verified =>
-                widget.calls?.availability(contact.id) ?? 'Verified by NFC',
-              ContactTrust.blocked =>
-                'Blocked — delete to allow a new NFC pairing',
-            }),
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                if (contact.trust == ContactTrust.verified &&
-                    widget.calls != null)
-                  IconButton(
-                    tooltip: 'Call',
-                    icon: const Icon(Icons.call),
-                    onPressed:
-                        busy ||
-                            widget.calls!.hasCall ||
-                            widget.calls!.peerFor(contact.id) == null
-                        ? null
-                        : () => widget.calls!.dial(contact.id),
-                  ),
-                PopupMenuButton<String>(
-                  enabled: !busy,
-                  onSelected: (value) => change(contact, value),
-                  itemBuilder: (_) => [
-                    const PopupMenuItem(value: 'rename', child: Text('Rename')),
-                    if (contact.trust != ContactTrust.blocked)
-                      const PopupMenuItem(value: 'block', child: Text('Block')),
-                    const PopupMenuItem(value: 'delete', child: Text('Delete')),
-                  ],
-                ),
-              ],
-            ),
-          ),
+        if (widget.embedded)
+          Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
       ],
     );
     if (widget.embedded) return body;
-    return Scaffold(
-      appBar: AppBar(title: const Text('Contacts'), actions: actions),
+    return SkyScaffold(
+      appBar: SkyAppBar(title: const Text('Contacts'), actions: actions),
       body: body,
     );
   }
@@ -495,78 +528,161 @@ class _ContactPairingScreenState extends State<ContactPairingScreen>
       guidance =
           'Open Contacts and tap Add contact on the other phone too. Hold the backs of the unlocked phones together.';
     }
-    return Scaffold(
-      appBar: AppBar(title: const Text('Add contact')),
-      body: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          Semantics(
-            liveRegion: true,
-            header: true,
-            child: Text(
-              title,
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text(guidance),
-          if (review && !waitingForReceipt) ...[
-            const SizedBox(height: 16),
-            Card(
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Text(
-                  pairing!['code'] as String,
-                  style: Theme.of(context).textTheme.titleLarge,
+    return SkyScaffold(
+      appBar: const SkyAppBar(title: Text('Pair contact'), centerTitle: true),
+      bottomNavigationBar: saved || stopped
+          ? null
+          : SafeArea(
+              minimum: const EdgeInsets.fromLTRB(16, 8, 16, 20),
+              child: SkyGlassSurface(
+                floating: true,
+                radius: 26,
+                padding: const EdgeInsets.all(4),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (review && !waitingForReceipt)
+                      FilledButton(
+                        onPressed: busy
+                            ? null
+                            : () => run(
+                                () => widget.repository.approvePairing(attempt),
+                                failure:
+                                    'Could not save this contact. Try again.',
+                              ),
+                        child: Text(
+                          widget.twoTapPairing
+                              ? 'Codes match'
+                              : 'Words match, save contact',
+                        ),
+                      ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () async {
+                              await run(widget.repository.stopPairing);
+                              if (context.mounted) {
+                                await Navigator.maybePop(context);
+                              }
+                            },
+                      child: Text(
+                        review && !widget.twoTapPairing
+                            ? 'Cancel without saving'
+                            : 'Cancel pairing',
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ),
-            if (error != null)
-              Text(
-                error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-            const SizedBox(height: 12),
-            FilledButton(
-              onPressed: busy
-                  ? null
-                  : () => run(
-                      () => widget.repository.approvePairing(attempt),
-                      failure: 'Could not save this contact. Try again.',
+      body: SafeArea(
+        child: CustomScrollView(
+          slivers: [
+            SliverPadding(
+              padding: const EdgeInsets.all(20),
+              sliver: SliverFillRemaining(
+                hasScrollBody: false,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const SizedBox(height: 20),
+                    SkyOrb(
+                      saved
+                          ? Icons.check_rounded
+                          : stopped
+                          ? Icons.nfc
+                          : Icons.tap_and_play,
+                      size: review ? 120 : 208,
+                      symbol: saved || stopped || review
+                          ? null
+                          : const _PairingPhones(),
                     ),
-              child: Text(
-                widget.twoTapPairing
-                    ? 'Codes match'
-                    : 'Words match, save contact',
+                    const SizedBox(height: 28),
+                    Semantics(
+                      liveRegion: true,
+                      header: true,
+                      child: Text(
+                        title,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.headlineSmall,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(guidance, textAlign: TextAlign.center),
+                    if (!review && !saved && !stopped) ...[
+                      const SizedBox(height: 16),
+                      const SkyStatus('Ready for NFC tap', ready: true),
+                    ],
+                    if (review && !waitingForReceipt) ...[
+                      const SizedBox(height: 16),
+                      Card(
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Text(
+                            pairing!['code'] as String,
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                        ),
+                      ),
+                      if (error != null)
+                        Text(
+                          error!,
+                          style: TextStyle(
+                            color: Theme.of(context).colorScheme.error,
+                          ),
+                        ),
+                    ],
+                    const SizedBox(height: 14),
+                    if (stopped)
+                      FilledButton(
+                        onPressed: busy ? null : _start,
+                        child: const Text('Try again'),
+                      ),
+                    if (saved)
+                      FilledButton(
+                        onPressed: () => Navigator.maybePop(context),
+                        child: const Text('Done'),
+                      ),
+                  ],
+                ),
               ),
             ),
           ],
-          if (stopped)
-            FilledButton(
-              onPressed: busy ? null : _start,
-              child: const Text('Try again'),
-            ),
-          if (saved)
-            FilledButton(
-              onPressed: () => Navigator.maybePop(context),
-              child: const Text('Done'),
-            ),
-          if (!saved && !stopped)
-            TextButton(
-              onPressed: busy
-                  ? null
-                  : () async {
-                      await run(widget.repository.stopPairing);
-                      if (context.mounted) await Navigator.maybePop(context);
-                    },
-              child: Text(
-                review && !widget.twoTapPairing
-                    ? 'Cancel without saving'
-                    : 'Cancel pairing',
+        ),
+      ),
+    );
+  }
+}
+
+class _PairingPhones extends StatelessWidget {
+  const _PairingPhones();
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        for (final (angle, active) in [(-.16, true), (.14, false)])
+          Transform.rotate(
+            angle: angle,
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              padding: const EdgeInsets.all(7),
+              decoration: BoxDecoration(
+                color: active ? scheme.primary : scheme.surfaceContainerLowest,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: scheme.outlineVariant),
+              ),
+              child: Icon(
+                active ? Icons.phone_android : Icons.nfc,
+                size: 19,
+                color: active ? scheme.onPrimary : scheme.primary,
               ),
             ),
-        ],
-      ),
+          ),
+      ],
     );
   }
 }

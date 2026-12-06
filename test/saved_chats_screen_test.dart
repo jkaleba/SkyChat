@@ -121,8 +121,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('1 saved on this phone'), findsOneWidget);
-      await tester.tap(find.text('Saved conversations'));
+      expect(find.text('Private group'), findsOneWidget);
+      await tester.tap(find.text('See all'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Private group'));
       await tester.pumpAndSettle();

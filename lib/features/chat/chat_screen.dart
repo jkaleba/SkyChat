@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../design_system/sky_glass.dart';
+import '../../design_system/sky_message.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/contacts/contact_repository.dart';
@@ -19,12 +21,14 @@ class ChatScreen extends StatefulWidget {
     this.removePrivateMember,
     this.openContacts,
     this.openCall,
+    this.groupActions,
   });
   final ChatSessionController chat;
   final ContactRepository contacts;
   final Future<void> Function(String id)? removePrivateMember;
   final FutureOr<void> Function()? openContacts;
   final VoidCallback? openCall;
+  final WidgetBuilder? groupActions;
 
   @override
   State<ChatScreen> createState() => _ChatScreenState();
@@ -100,7 +104,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _startNewChat() async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SkyDialog(
         title: const Text('Start a new chat?'),
         content: const Text(
           'Starts a separate conversation. Previous messages and drafts stay in saved history when local saving is enabled. Unconfirmed messages will not be sent to the new session.',
@@ -123,7 +127,7 @@ class _ChatScreenState extends State<ChatScreen> {
   Future<void> _removeMember(String id, String name) async {
     final confirmed = await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SkyDialog(
         title: Text('Remove $name?'),
         content: const Text(
           'Their saved access will stop working. Older NFC invitations will also expire. They can join again only with a new NFC invitation.',
@@ -265,9 +269,28 @@ class _ChatScreenState extends State<ChatScreen> {
       final chat = widget.chat;
       final ready = chat.status == ChatStatus.ready && !chat.sessionEnded;
       final messages = chat.messages;
-      return Scaffold(
-        appBar: AppBar(
-          title: const Text('Group chat'),
+      final scheme = Theme.of(context).colorScheme;
+      return SkyScaffold(
+        atmosphere: false,
+        appBar: SkyAppBar(
+          centerTitle: true,
+          title: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                chat.isPrivateGroup ? 'Private group' : 'Group chat',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+              if (ready)
+                Text(
+                  '${chat.participants.length} nearby${chat.transport.privateChannelAuthenticated ? ' ? Encrypted' : ''}',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
           actions: [
             if (widget.openContacts != null)
               IconButton(
@@ -284,48 +307,93 @@ class _ChatScreenState extends State<ChatScreen> {
                 onPressed: widget.openCall,
                 icon: const Icon(Icons.call),
               ),
-            TextButton.icon(
-              icon: const Icon(Icons.people_outline),
-              label: Text('${chat.participants.length}'),
-              onPressed: () => showModalBottomSheet<void>(
-                context: context,
-                builder: (_) => ListenableBuilder(
-                  listenable: chat,
-                  builder: (context, _) => SafeArea(
-                    child: ListView(
-                      children: [
-                        const ListTile(title: Text('Participants')),
-                        for (final p in chat.members)
-                          ListTile(
-                            title: Text(_participantLabel(p)),
-                            subtitle: Text(
-                              p.id == chat.selfId
-                                  ? 'You'
-                                  : chat.participants.any(
-                                      (active) => active.id == p.id,
-                                    )
-                                  ? 'Connected'
-                                  : 'Offline member',
+            IconButton(
+              tooltip: 'Group details and participants',
+              icon: const Icon(Icons.info_outline),
+              onPressed: () => Navigator.of(context).push(
+                MaterialPageRoute<void>(
+                  builder: (context) => SkyScaffold(
+                    appBar: const SkyAppBar(
+                      title: Text('Group details'),
+                      centerTitle: true,
+                    ),
+                    body: ListenableBuilder(
+                      listenable: chat,
+                      builder: (context, _) => SafeArea(
+                        child: ListView(
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            const SkyOrb(
+                              Icons.explore_outlined,
+                              size: 80,
+                              rings: false,
                             ),
-                            trailing:
-                                widget.removePrivateMember != null &&
-                                    chat.canManagePrivateMembers &&
-                                    p.id != chat.selfId
-                                ? IconButton(
-                                    tooltip: 'Remove ${p.displayName}',
-                                    onPressed: chat.removingMember
-                                        ? null
-                                        : () => _removeMember(
-                                            p.id,
-                                            p.displayName,
-                                          ),
-                                    icon: const Icon(
-                                      Icons.person_remove_outlined,
+                            const SizedBox(height: 8),
+                            Center(
+                              child: Text(
+                                chat.isPrivateGroup
+                                    ? 'Private group'
+                                    : 'Public group',
+                                style: Theme.of(
+                                  context,
+                                ).textTheme.headlineSmall,
+                              ),
+                            ),
+                            const SizedBox(height: 12),
+                            Center(
+                              child: SkyStatus(
+                                chat.status == ChatStatus.ready
+                                    ? 'Connected'
+                                    : 'Disconnected',
+                                ready: chat.status == ChatStatus.ready,
+                              ),
+                            ),
+                            const SizedBox(height: 24),
+                            Text(
+                              'Participants (${chat.members.length})',
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                            const SizedBox(height: 8),
+                            SkyGlassSurface(
+                              child: Column(
+                                children: [
+                                  for (final p in chat.members)
+                                    SkyMemberTile(
+                                      name: _participantLabel(p),
+                                      subtitle: p.id == chat.selfId
+                                          ? 'You'
+                                          : chat.participants.any(
+                                              (active) => active.id == p.id,
+                                            )
+                                          ? 'Connected'
+                                          : 'Offline member',
+                                      trailing:
+                                          widget.removePrivateMember != null &&
+                                              chat.canManagePrivateMembers &&
+                                              p.id != chat.selfId
+                                          ? IconButton(
+                                              tooltip:
+                                                  'Remove ${p.displayName}',
+                                              onPressed: chat.removingMember
+                                                  ? null
+                                                  : () => _removeMember(
+                                                      p.id,
+                                                      p.displayName,
+                                                    ),
+                                              icon: const Icon(
+                                                Icons.person_remove_outlined,
+                                              ),
+                                            )
+                                          : null,
                                     ),
-                                  )
-                                : null,
-                          ),
-                      ],
+                                ],
+                              ),
+                            ),
+                            if (widget.groupActions != null)
+                              widget.groupActions!(context),
+                          ],
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -337,35 +405,36 @@ class _ChatScreenState extends State<ChatScreen> {
           child: Column(
             children: [
               PrivateMembershipPanel(transport: chat.transport),
-              ListTile(
-                dense: true,
-                title: Text(
-                  chat.sessionEnded
-                      ? 'Chat session ended'
-                      : switch (chat.status) {
-                          ChatStatus.ready => 'Chat connected',
-                          ChatStatus.connecting => 'Connecting to chat...',
-                          ChatStatus.offline => 'Chat disconnected',
-                        },
+              if (!ready || chat.error != null)
+                ListTile(
+                  dense: true,
+                  title: Text(
+                    chat.sessionEnded
+                        ? 'Chat session ended'
+                        : switch (chat.status) {
+                            ChatStatus.ready => 'Chat connected',
+                            ChatStatus.connecting => 'Connecting to chat...',
+                            ChatStatus.offline => 'Chat disconnected',
+                          },
+                  ),
+                  subtitle: Text(
+                    chat.error ??
+                        (chat.transport.privateChannelAuthenticated
+                            ? 'Private connection encrypted. The host forwards messages. History is kept in memory.'
+                            : 'Prototype: no end-to-end encryption. History is kept in memory only.'),
+                  ),
+                  trailing: chat.sessionEnded && chat.networkConnected
+                      ? TextButton(
+                          onPressed: _startNewChat,
+                          child: const Text('Start new chat'),
+                        )
+                      : chat.status == ChatStatus.offline && !chat.sessionEnded
+                      ? TextButton(
+                          onPressed: chat.networkConnected ? chat.retry : null,
+                          child: const Text('Retry chat'),
+                        )
+                      : null,
                 ),
-                subtitle: Text(
-                  chat.error ??
-                      (chat.transport.privateChannelAuthenticated
-                          ? 'Private connection encrypted. The host forwards messages. History is kept in memory.'
-                          : 'Prototype: no end-to-end encryption. History is kept in memory only.'),
-                ),
-                trailing: chat.sessionEnded && chat.networkConnected
-                    ? TextButton(
-                        onPressed: _startNewChat,
-                        child: const Text('Start new chat'),
-                      )
-                    : chat.status == ChatStatus.offline && !chat.sessionEnded
-                    ? TextButton(
-                        onPressed: chat.networkConnected ? chat.retry : null,
-                        child: const Text('Retry chat'),
-                      )
-                    : null,
-              ),
               if (chat.historyWarning != null)
                 Padding(
                   padding: const EdgeInsets.all(12),
@@ -393,60 +462,36 @@ class _ChatScreenState extends State<ChatScreen> {
                             );
                           }
                           final mine = message.senderId == chat.selfId;
-                          return Align(
-                            alignment: mine
-                                ? Alignment.centerRight
-                                : Alignment.centerLeft,
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 340),
-                              child: Card(
-                                color: mine
-                                    ? Theme.of(
-                                        context,
-                                      ).colorScheme.primaryContainer
-                                    : null,
-                                child: Padding(
-                                  padding: const EdgeInsets.all(12),
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        _senderLabel(message),
-                                        style: Theme.of(
-                                          context,
-                                        ).textTheme.labelMedium,
-                                      ),
-                                      const SizedBox(height: 4),
-                                      SelectableText(message.text),
-                                      if (mine) ...[
-                                        const SizedBox(height: 4),
-                                        if (entry.delivery ==
-                                            DeliveryState.confirmed)
-                                          _deliveryChecks(message.id)
-                                        else
-                                          Text(
-                                            entry.delivery ==
-                                                    DeliveryState.pending
-                                                ? 'Sending…'
-                                                : 'Not confirmed',
-                                          ),
-                                        if (entry.delivery ==
-                                            DeliveryState.failed)
-                                          TextButton(
-                                            onPressed: ready && !chat.sending
-                                                ? () => chat.retryMessage(
-                                                    '${message.senderId}:${message.id}',
-                                                  )
-                                                : null,
-                                            child: const Text('Retry message'),
-                                          ),
+                          return SkyMessageBubble(
+                            mine: mine,
+                            failed: entry.delivery == DeliveryState.failed,
+                            sender: _senderLabel(message),
+                            message: message.text,
+                            delivery: !mine
+                                ? null
+                                : switch (entry.delivery) {
+                                    DeliveryState.confirmed => _deliveryChecks(
+                                      message.id,
+                                    ),
+                                    DeliveryState.pending => const Text(
+                                      'Sending…',
+                                    ),
+                                    DeliveryState.failed => Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.end,
+                                      children: [
+                                        const Text('Not confirmed'),
+                                        TextButton(
+                                          onPressed: ready && !chat.sending
+                                              ? () => chat.retryMessage(
+                                                  '${message.senderId}:${message.id}',
+                                                )
+                                              : null,
+                                          child: const Text('Retry message'),
+                                        ),
                                       ],
-                                    ],
-                                  ),
-                                ),
-                              ),
-                            ),
+                                    ),
+                                  },
                           );
                         },
                       ),
@@ -481,36 +526,12 @@ class _ChatScreenState extends State<ChatScreen> {
                     ),
                   ),
                 ),
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _text,
-                        enabled: !chat.sending,
-                        onChanged: (value) => chat.draft = value,
-                        minLines: 1,
-                        maxLines: 4,
-                        maxLength: TcpMessageTransport.maxTextLength,
-                        decoration: const InputDecoration(
-                          labelText: 'Message',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    IconButton(
-                      tooltip: chat.sending
-                          ? 'Waiting for host'
-                          : 'Send message',
-                      onPressed: ready && !chat.sending ? chat.sendDraft : null,
-                      icon: Icon(
-                        chat.sending ? Icons.hourglass_top : Icons.send,
-                      ),
-                    ),
-                  ],
-                ),
+              SkyMessageComposer(
+                controller: _text,
+                sending: chat.sending,
+                onChanged: (value) => chat.draft = value,
+                maxLength: TcpMessageTransport.maxTextLength,
+                onSend: ready && !chat.sending ? chat.sendDraft : null,
               ),
             ],
           ),

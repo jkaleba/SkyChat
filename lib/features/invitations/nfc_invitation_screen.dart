@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import '../../design_system/sky_glass.dart';
 import 'package:flutter/services.dart';
 import 'package:offline_connectivity/offline_connectivity.dart';
 
@@ -169,19 +170,20 @@ class _NfcInvitationScreenState extends State<NfcInvitationScreen>
     onPopInvokedWithResult: (didPop, result) {
       if (didPop) _end();
     },
-    child: Scaffold(
-      appBar: AppBar(
+    child: SkyScaffold(
+      appBar: SkyAppBar(
         title: Text(widget.sharing ? 'Share via NFC' : 'Join via NFC'),
       ),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            const Icon(Icons.nfc, size: 80),
+            const SkyOrb(Icons.nfc, size: 164),
             const SizedBox(height: 24),
             Text(
               widget.sharing ? 'Invite a nearby phone' : 'Tap the host phone',
               style: Theme.of(context).textTheme.headlineSmall,
+              textAlign: TextAlign.center,
             ),
             const SizedBox(height: 16),
             Text(

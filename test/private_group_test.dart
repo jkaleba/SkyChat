@@ -143,6 +143,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.scrollUntilVisible(
+      find.textContaining('Private groups use NFC invitations only'),
+      100,
+    );
     expect(
       find.textContaining('Private groups use NFC invitations only'),
       findsOneWidget,

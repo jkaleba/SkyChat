@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../design_system/sky_glass.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/contacts/contact_repository.dart';
@@ -17,7 +18,7 @@ Future<bool> _confirmDeletion(
 }) async =>
     await showDialog<bool>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (context) => SkyDialog(
         title: Text(
           conversationTitle == null
               ? 'Delete all saved conversations?'
@@ -91,8 +92,8 @@ class SavedChatsScreen extends StatelessWidget {
     listenable: history,
     builder: (context, _) {
       final conversations = history.conversations;
-      return Scaffold(
-        appBar: AppBar(
+      return SkyScaffold(
+        appBar: SkyAppBar(
           title: const Text('Saved conversations'),
           actions: [
             Tooltip(
@@ -242,8 +243,8 @@ class _SavedConversationScreenState extends State<SavedConversationScreen> {
     listenable: widget.history,
     builder: (context, _) {
       final conversation = widget.history.find(widget.conversationId);
-      return Scaffold(
-        appBar: AppBar(
+      return SkyScaffold(
+        appBar: SkyAppBar(
           title: Text(conversation?.title ?? 'Saved conversation'),
           actions: [
             if (conversation != null)

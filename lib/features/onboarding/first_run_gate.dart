@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import '../../design_system/sky_glass.dart';
 
 import '../../core/profile/user_profile.dart';
 
@@ -91,7 +92,7 @@ class _FirstRunGateState extends State<FirstRunGate> {
   Widget build(BuildContext context) {
     if (_profile?.configured == true) return widget.builder(context, _profile!);
     if (_loading) {
-      return const Scaffold(
+      return const SkyScaffold(
         body: Center(
           child: CircularProgressIndicator(
             semanticsLabel: 'Opening your profile',
@@ -100,8 +101,8 @@ class _FirstRunGateState extends State<FirstRunGate> {
       );
     }
     if (_loadError != null) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('SkyChat')),
+      return SkyScaffold(
+        appBar: SkyAppBar(title: const Text('SkyChat')),
         body: Center(
           child: Padding(
             padding: const EdgeInsets.all(24),
@@ -117,7 +118,7 @@ class _FirstRunGateState extends State<FirstRunGate> {
         ),
       );
     }
-    return Scaffold(
+    return SkyScaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -127,18 +128,11 @@ class _FirstRunGateState extends State<FirstRunGate> {
               child: ListView(
                 padding: const EdgeInsets.all(24),
                 children: [
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: Icon(
-                      Icons.forum_outlined,
-                      size: 48,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
+                  const SkyOrb(Icons.wb_twilight, size: 96, rings: false),
                   const SizedBox(height: 16),
                   Text(
                     'Welcome to SkyChat',
-                    style: Theme.of(context).textTheme.headlineLarge,
+                    style: Theme.of(context).textTheme.displaySmall,
                   ),
                   const SizedBox(height: 8),
                   const Text('Chat with nearby people, even without internet.'),

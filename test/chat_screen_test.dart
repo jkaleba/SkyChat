@@ -97,7 +97,7 @@ void main() {
           ),
         ),
       );
-      await tester.tap(find.byIcon(Icons.people_outline));
+      await tester.tap(find.byTooltip('Group details and participants'));
       await tester.pumpAndSettle();
       expect(find.text('Offline member'), findsOneWidget);
       expect(find.byTooltip('Remove Host'), findsNothing);
@@ -222,7 +222,12 @@ void main() {
       expect(find.text('Chat disconnected'), findsOneWidget);
       expect(
         tester
-            .widget<IconButton>(find.widgetWithIcon(IconButton, Icons.send))
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is IconButton && widget.tooltip == 'Send message',
+              ),
+            )
             .onPressed,
         isNull,
       );

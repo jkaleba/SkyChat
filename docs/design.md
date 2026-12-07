@@ -1,12 +1,12 @@
 # Design direction
 
-Use Flutter's Material 3 widgets with a teal seed color, neutral surfaces,
-system light/dark mode, readable type and an 8 px spacing rhythm.
-Use Figma optionally for collaborative screen sketches; Flutter implements the UI.
+SkyChat uses an atmospheric sky-blue palette, glass surfaces and floating
+navigation in light and dark appearance. The Flutter design system lives in
+`lib/design_system`. Palette and typography come from the imported Stitch
+HTML, with display, body and mono fonts bundled for offline use.
 
-The same widgets serve Android and iOS. Use adaptive widgets for controls where
-platform conventions matter, and test safe areas, keyboard insets, text scaling,
-touch targets and accessibility labels on both platforms.
+See [the screen map and visual verification](../design/verification/README.md)
+for reference renders, native Flutter snapshots and the development preview.
 
 ## Current flow
 

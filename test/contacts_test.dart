@@ -96,7 +96,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Change username'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Alice');
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Alice',
+    );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
@@ -156,7 +162,13 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Duplicate contact name'), findsOneWidget);
-      await tester.enterText(find.byType(TextField), 'Bob 2');
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        'Bob 2',
+      );
       await tester.tap(find.text('Save'));
       await tester.pumpAndSettle();
       await tester.pump(const Duration(seconds: 1));
@@ -189,7 +201,13 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Change username'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Jan');
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Jan',
+    );
     await tester.tap(find.text('Save'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 1));
@@ -223,9 +241,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Add contact'));
     await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Cancel without saving'));
     await tester.tap(find.text('Cancel without saving'));
     await tester.pumpAndSettle();
     expect(repository.approvals, 0);
-    expect(find.text('Your username'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'Search contacts'), findsOneWidget);
   });
 }

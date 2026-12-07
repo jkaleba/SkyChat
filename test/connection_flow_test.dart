@@ -260,12 +260,16 @@ void main() {
     );
     expect(find.text('Permission denied.'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.byType(FilledButton),
+      find.widgetWithText(FilledButton, 'Create a group'),
       150,
       scrollable: find.byType(Scrollable).first,
     );
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Create a group'),
+          )
+          .onPressed,
       isNotNull,
     );
   });

@@ -143,11 +143,13 @@ void main() {
     final connection = EntryConnection()..ready = false;
     await showHome(tester, connection);
     for (final title in ['Create a group', 'Join a group']) {
-      final tile = tester.widget<ListTile>(
-        find.widgetWithText(ListTile, title),
+      final button = tester.widget<ButtonStyleButton>(
+        find.widgetWithText(
+          title == 'Create a group' ? FilledButton : TextButton,
+          title,
+        ),
       );
-      expect(tile.enabled, isFalse);
-      expect(tile.onTap, isNull);
+      expect(button.onPressed, isNull);
     }
     expect(connection.creates, 0);
     expect(connection.searches, 0);
@@ -297,9 +299,9 @@ void main() {
       await openJoin(tester);
       for (final title in [
         'Find nearby groups',
+        'No groups listed yet',
         'Scan group QR code',
         'Join group by NFC',
-        'No groups listed yet',
       ]) {
         await reveal(tester, find.text(title));
         expect(tester.takeException(), isNull);

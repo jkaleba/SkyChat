@@ -27,3 +27,13 @@ flutter:
   uses-material-design: true
   assets:
     - assets/images/logo.png
+  fonts:
+    - family: Instrument Sans
+      fonts:
+        - asset: assets/fonts/InstrumentSans.ttf
+    - family: Wix Madefor Display
+      fonts:
+        - asset: assets/fonts/WixMadeforDisplay.ttf
+    - family: Red Hat Mono
+      fonts:
+        - asset: assets/fonts/RedHatMono.ttf

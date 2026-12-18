@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:typed_data' as typed;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../../design_system/sky_glass.dart';
 import '../../design_system/sky_message.dart';
@@ -8,10 +10,12 @@ import 'package:flutter/services.dart';
 import '../../core/contacts/contact_repository.dart';
 import '../../core/messaging/tcp_message_transport.dart';
 import '../../core/messaging/chat_session_controller.dart';
+import '../../core/models/chat_attachment.dart';
 import '../../core/models/chat_message.dart';
 import '../../core/models/participant.dart';
 import 'private_membership_panel.dart';
 import '../history/saved_chats_screen.dart';
+import 'chat_media.dart';
 
 class ChatScreen extends StatefulWidget {
   const ChatScreen({
@@ -38,6 +42,68 @@ class _ChatScreenState extends State<ChatScreen> {
   late final TextEditingController _text;
   Map<String, String> _contactNames = {};
   bool _contactsLoaded = false;
+  bool _preparingAttachment = false;
+  ChatAttachment? _attachmentDraft;
+  String? _attachmentGroup;
+
+  bool get _android => !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+  Future<void> _prepareAttachment(AttachmentKind kind) async {
+    final group = widget.chat.transport.groupId;
+    if (_preparingAttachment || group == null) return;
+    setState(() => _preparingAttachment = true);
+    try {
+      final ChatAttachment? attachment;
+      if (kind == AttachmentKind.image) {
+        final bytes = await chatMediaChannel.invokeMethod<typed.Uint8List>(
+          'pickImage',
+        );
+        if (!mounted || bytes == null) return;
+        final photo = ChatAttachment(kind, bytes);
+        attachment = await confirmChatPhoto(context, photo) ? photo : null;
+      } else {
+        attachment = await showDialog<ChatAttachment>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => const VoiceMessageDialog(),
+        );
+      }
+      if (!mounted || attachment == null) return;
+      if (widget.chat.transport.groupId != group || widget.chat.sessionEnded) {
+        _mediaError('The group changed before the attachment could be sent.');
+        return;
+      }
+      setState(() {
+        _attachmentDraft = attachment;
+        _attachmentGroup = group;
+      });
+      _sendAttachment();
+    } on PlatformException catch (error) {
+      if (mounted) {
+        _mediaError(error.message ?? 'Could not prepare the attachment.');
+      }
+    } on FormatException {
+      if (mounted) _mediaError('Could not prepare the attachment.');
+    } on MissingPluginException {
+      if (mounted) _mediaError('Attachments are unavailable on this device.');
+    } finally {
+      if (mounted) setState(() => _preparingAttachment = false);
+    }
+  }
+
+  void _mediaError(String message) => ScaffoldMessenger.of(context).showSnackBar(
+    SnackBar(content: Text(message)),
+  );
+
+  void _sendAttachment() {
+    final attachment = _attachmentDraft;
+    if (attachment == null || _attachmentGroup != widget.chat.transport.groupId) {
+      return;
+    }
+    if (widget.chat.queueAttachment(attachment)) {
+      setState(() => _attachmentDraft = null);
+    }
+  }
 
   @override
   void initState() {
@@ -268,6 +334,10 @@ class _ChatScreenState extends State<ChatScreen> {
     builder: (context, _) {
       final chat = widget.chat;
       final ready = chat.status == ChatStatus.ready && !chat.sessionEnded;
+      final canAttach = ready && chat.transport.supportsMedia && !chat.sending;
+      final attachment = _attachmentGroup == chat.transport.groupId
+          ? _attachmentDraft
+          : null;
       final messages = chat.messages;
       final scheme = Theme.of(context).colorScheme;
       return SkyScaffold(
@@ -463,10 +533,14 @@ class _ChatScreenState extends State<ChatScreen> {
                           }
                           final mine = message.senderId == chat.selfId;
                           return SkyMessageBubble(
+                            key: ValueKey(message.id),
                             mine: mine,
                             failed: entry.delivery == DeliveryState.failed,
                             sender: _senderLabel(message),
                             message: message.text,
+                            content: message.attachment == null
+                                ? null
+                                : ChatMessageBody(message: message),
                             delivery: !mine
                                 ? null
                                 : switch (entry.delivery) {
@@ -524,6 +598,48 @@ class _ChatScreenState extends State<ChatScreen> {
                     style: TextStyle(
                       color: Theme.of(context).colorScheme.error,
                     ),
+                  ),
+                ),
+              if (_android &&
+                  (chat.transport.supportsMedia || attachment != null))
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(
+                    children: [
+                      if (attachment == null) ...[
+                        IconButton(
+                          tooltip: 'Attach photo',
+                          onPressed: canAttach && !_preparingAttachment
+                              ? () => _prepareAttachment(AttachmentKind.image)
+                              : null,
+                          icon: const Icon(Icons.photo_outlined),
+                        ),
+                        IconButton(
+                          tooltip: 'Record voice message',
+                          onPressed: canAttach && !_preparingAttachment
+                              ? () => _prepareAttachment(AttachmentKind.voice)
+                              : null,
+                          icon: const Icon(Icons.mic_none),
+                        ),
+                      ] else ...[
+                        Expanded(
+                          child: Text('${attachment.kind.label} ready to send'),
+                        ),
+                        IconButton(
+                          tooltip: 'Discard attachment',
+                          onPressed: _preparingAttachment
+                              ? null
+                              : () => setState(() => _attachmentDraft = null),
+                          icon: const Icon(Icons.close),
+                        ),
+                        TextButton(
+                          onPressed: canAttach && !_preparingAttachment
+                              ? _sendAttachment
+                              : null,
+                          child: const Text('Send attachment'),
+                        ),
+                      ],
+                    ],
                   ),
                 ),
               SkyMessageComposer(

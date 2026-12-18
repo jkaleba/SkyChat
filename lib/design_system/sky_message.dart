@@ -9,12 +9,14 @@ class SkyMessageBubble extends StatelessWidget {
     required this.failed,
     required this.sender,
     required this.message,
+    this.content,
     this.delivery,
   });
   final bool mine;
   final bool failed;
   final String sender;
   final String message;
+  final Widget? content;
   final Widget? delivery;
 
   @override
@@ -24,12 +26,12 @@ class SkyMessageBubble extends StatelessWidget {
     final fill = failed
         ? scheme.errorContainer
         : mine
-        ? scheme.primary
+        ? (content == null ? scheme.primary : scheme.primaryContainer)
         : scheme.surfaceContainer;
     final foreground = failed
         ? scheme.onErrorContainer
         : mine
-        ? scheme.onPrimary
+        ? (content == null ? scheme.onPrimary : scheme.onPrimaryContainer)
         : scheme.onSurface;
     return LayoutBuilder(
       builder: (context, size) => Align(
@@ -90,12 +92,13 @@ class SkyMessageBubble extends StatelessWidget {
                           horizontal: 14,
                           vertical: 10,
                         ),
-                        child: SelectableText(
-                          message,
-                          style: theme.textTheme.bodyLarge?.copyWith(
-                            color: foreground,
-                          ),
-                        ),
+                        child: content ??
+                            SelectableText(
+                              message,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                color: foreground,
+                              ),
+                            ),
                       ),
                       if (delivery != null) delivery!,
                     ],

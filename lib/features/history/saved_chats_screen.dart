@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import '../../core/contacts/contact_repository.dart';
 import '../../core/history/chat_history_repository.dart';
 import '../../core/history/saved_conversation.dart';
+import '../chat/chat_media.dart';
 
 String _date(DateTime value) {
   final local = value.toLocal();
@@ -342,7 +343,7 @@ class _SavedConversationScreenState extends State<SavedConversationScreen> {
               style: Theme.of(context).textTheme.labelMedium,
             ),
             const SizedBox(height: 4),
-            SelectableText(entry.message.text),
+            ChatMessageBody(key: ValueKey(entry.message.id), message: entry.message),
             if (entry.mine && !entry.confirmed)
               const Text(
                 'Delivery was not confirmed. This message may have reached the group.',

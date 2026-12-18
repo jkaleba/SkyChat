@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
+import 'dart:typed_data' as typed;
 
 import 'package:flutter/foundation.dart';
 
 import '../contacts/contact_repository.dart';
+import '../models/chat_attachment.dart';
 import '../models/chat_message.dart';
 import '../models/message_delivery.dart';
 import '../models/participant.dart';
@@ -19,6 +21,7 @@ class _Identity {
   Participant participant;
   int lastRequest = 0;
   bool revoked = false;
+  bool mediaCapable = false;
 }
 
 /// Foreground, in-memory protocol v3. Resume tokens are NOT authenticated identity.
@@ -26,6 +29,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
   TcpMessageTransport({
     this.confirmationTimeout = const Duration(seconds: 6),
     this.callCapable = true,
+    this.mediaCapable = true,
     ContactRepository contacts = const ContactRepository(),
   }) : _contacts = contacts;
   final ContactRepository _contacts;
@@ -49,11 +53,14 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
       (requireVerifiedContact && _privateContext != null) ||
       (requireContactAuth && _authenticatedPrivateHost);
   final bool callCapable;
+  final bool mediaCapable;
   bool _callRelay = false;
+  bool _mediaRelay = false;
   String? hostId;
   bool get isHost => _isHost;
   int get connectionRevision => _epoch;
   bool get supportsCalls => callCapable && (_isHost || _callRelay);
+  bool get supportsMedia => mediaCapable && (_isHost || _mediaRelay);
   final _callFrames = StreamController<Map<String, dynamic>>.broadcast();
   Stream<Map<String, dynamic>> get callFrames => _callFrames.stream;
   final _callRates = <String, ({int second, int count})>{};
@@ -64,6 +71,8 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
   static const defaultPort = 45871;
   static const maxTextLength = 2000;
   static const maxFrameBytes = 32768;
+  static const _maxMediaFrameBytes =
+      maxFrameBytes + ((ChatAttachment.maxBytes + 2) ~/ 3) * 4;
   static const historyLimit = 500;
   static const acceptanceLimit = 1000;
   static const identityLimit = 128;
@@ -72,6 +81,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
   final _messages = <ChatMessage>[];
   final _history = <ChatMessage>[];
   final _accepted = <String, ChatMessage>{};
+  int _acceptedMediaBytes = 0;
   final _delivery = <String, MessageDelivery>{};
   final _participants = <Participant>[];
   final _peers = <Socket, _Identity?>{};
@@ -151,6 +161,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     _messages.clear();
     _history.clear();
     _accepted.clear();
+    _acceptedMediaBytes = 0;
     _delivery.clear();
     _identities.clear();
     _hostIdentity = null;
@@ -346,7 +357,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
   }
 
   void _listen(Socket socket, int epoch) {
-    final buffer = <int>[];
+    final buffer = typed.BytesBuilder(copy: false);
     socket.done.then<void>(
       (_) {},
       onError: (Object _) {
@@ -358,11 +369,23 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
         .listen(
           (bytes) {
             try {
-              for (final byte in bytes) {
+              var start = 0;
+              while (start < bytes.length) {
                 if (epoch != _epoch) return;
-                if (byte == 10) {
-                  final frame = jsonDecode(utf8.decode(buffer));
-                  buffer.clear();
+                final newline = bytes.indexOf(10, start);
+                final end = newline < 0 ? bytes.length : newline;
+                final canReceiveMedia = _isHost
+                    ? mediaCapable && (_peers[socket]?.mediaCapable ?? false)
+                    : supportsMedia;
+                final limit = canReceiveMedia
+                    ? _maxMediaFrameBytes
+                    : maxFrameBytes;
+                if (buffer.length + end - start > limit) {
+                  throw const FormatException('Frame too large');
+                }
+                buffer.add(typed.Uint8List.sublistView(bytes, start, end));
+                if (newline >= 0) {
+                  final frame = jsonDecode(utf8.decode(buffer.takeBytes()));
                   if (frame is! Map<String, dynamic> || frame['v'] is! int) {
                     throw const FormatException('Invalid protocol version');
                   }
@@ -377,12 +400,8 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
                     return;
                   }
                   _receive(socket, frame);
-                } else {
-                  buffer.add(byte);
-                  if (buffer.length > maxFrameBytes) {
-                    throw const FormatException('Frame too large');
-                  }
                 }
+                start = end + 1;
               }
             } catch (_) {
               if (epoch == _epoch) _lost(socket);
@@ -435,6 +454,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
       'type': 'hello',
       'name': _name(displayName),
       'calls': callCapable ? 1 : 0,
+      if (mediaCapable) 'media': 1,
       'after': _sequence,
       if (_selfContactId != null) 'contactId': _selfContactId,
       if (_resumeToken != null) 'token': _resumeToken,
@@ -594,6 +614,10 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
             identity,
             request,
             _string(frame['text'], maxTextLength),
+            attachment: _readAttachment(
+              frame,
+              mediaCapable && identity.mediaCapable,
+            ),
             socket: socket,
           );
         } on StateError catch (e) {
@@ -667,6 +691,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
         }
         _welcomed = true;
         _callRelay = frame['calls'] == 1;
+        _mediaRelay = frame['media'] == 1;
         hostId = frame['hostId'] as String?;
       case 'roster':
         if (!_welcomed) throw const FormatException('Missing welcome');
@@ -733,6 +758,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
           senderName: _string(frame['name'], 32),
           senderContactId: contactId,
           text: _string(frame['text'], maxTextLength),
+          attachment: _readAttachment(frame, supportsMedia),
           sentAt: DateTime.parse(_string(frame['time'], 40)),
           sequence: _number(frame['sequence']),
         );
@@ -1003,6 +1029,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
       contactId: contactId ?? identity.participant.contactId,
     );
     _peers[socket] = identity;
+    identity.mediaCapable = frame['media'] == 1;
     if (error == versionMismatchMessage) error = null;
     _participants.add(identity.participant);
     final oldest = _history.isEmpty ? _sequence + 1 : _history.first.sequence;
@@ -1010,6 +1037,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     _write(socket, {
       'type': 'welcome',
       'calls': callCapable ? 1 : 0,
+      if (mediaCapable) 'media': 1,
       'hostId': selfId,
       'selfId': identity.participant.id,
       'groupId': _groupId,
@@ -1023,7 +1051,9 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     );
     if (resume) {
       for (final message in _history) {
-        if (message.sequence > baseline) _write(socket, _frame(message));
+        if (message.sequence > baseline) {
+          _write(socket, _frame(message, includeMedia: identity.mediaCapable));
+        }
       }
       for (final message in _accepted.values) {
         if (message.senderId == identity.participant.id) {
@@ -1087,9 +1117,19 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     _roster('${identity.participant.displayName} was removed');
   }
 
+  ChatAttachment? _readAttachment(
+    Map<String, dynamic> frame,
+    bool allowed,
+  ) {
+    if (frame['attachment'] == null) return null;
+    if (!allowed) throw const FormatException('Unexpected chat attachment');
+    return ChatAttachment.fromJson(frame['attachment']);
+  }
+
   Map<String, Object?> _frame(
     ChatMessage message, {
     String type = 'message',
+    required bool includeMedia,
   }) => {
     'type': type,
     'id': message.id,
@@ -1097,6 +1137,8 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     'name': message.senderName,
     if (message.senderContactId != null) 'contactId': message.senderContactId,
     'text': message.text,
+    if (includeMedia && message.attachment != null)
+      'attachment': message.attachment!.toJson(),
     'time': message.sentAt.toIso8601String(),
     'sequence': message.sequence,
   };
@@ -1105,6 +1147,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     _Identity identity,
     String requestId,
     String text, {
+    ChatAttachment? attachment,
     Socket? socket,
   }) {
     final request = _request(requestId);
@@ -1112,11 +1155,18 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     final id = '${sender.id}:$requestId';
     final previous = _accepted[id];
     if (previous != null) {
-      if (previous.text != text) {
-        throw StateError('A retry must keep the original message text.');
+      final original = previous.attachment;
+      if (previous.text != (attachment?.kind.label ?? text) ||
+          (original == null
+              ? attachment != null
+              : attachment == null || !original.hasSameContent(attachment))) {
+        throw StateError('A retry must keep the original message content.');
       }
       if (socket != null) {
-        _write(socket, _frame(previous, type: 'ack'));
+        _write(
+          socket,
+          _frame(previous, type: 'ack', includeMedia: identity.mediaCapable),
+        );
         _write(socket, _deliveryFrame(id));
       }
       return;
@@ -1133,26 +1183,52 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
       senderId: sender.id,
       senderName: sender.displayName,
       senderContactId: sender.contactId,
-      text: text,
+      text: attachment?.kind.label ?? text,
+      attachment: attachment,
       sentAt: DateTime.now().toUtc(),
       sequence: ++_sequence,
     );
     _accepted[id] = message;
+    _acceptedMediaBytes += attachment?.bytes.length ?? 0;
+    final mediaRecipients = attachment == null
+        ? null
+        : {
+            for (final peer in _peers.values)
+              if (peer != null && peer.mediaCapable) peer.participant.id,
+            if (selfId != null) selfId!,
+          };
     _delivery[id] = MessageDelivery(
       sequence: message.sequence,
       hostId: selfId,
-      recipients: _participants.where((p) => p.id != sender.id).toList(),
+      recipients: _participants
+          .where(
+            (p) =>
+                p.id != sender.id &&
+                (mediaRecipients == null || mediaRecipients.contains(p.id)),
+          )
+          .toList(),
       received: sender.id == selfId ? {} : {selfId!},
     );
-    if (_accepted.length > acceptanceLimit) {
+    while (_accepted.length > acceptanceLimit ||
+        _acceptedMediaBytes > ChatAttachment.retainedMediaBytes) {
       final expired = _accepted.keys.first;
-      _accepted.remove(expired);
+      _acceptedMediaBytes -=
+          _accepted.remove(expired)?.attachment?.bytes.length ?? 0;
       _delivery.remove(expired);
     }
     _history.add(message);
-    if (_history.length > historyLimit) _history.removeAt(0);
+    trimChatHistory(_history, historyLimit);
     _record(message);
-    _broadcast(_frame(message));
+    final withMedia = _frame(message, includeMedia: true);
+    final textOnly = attachment == null
+        ? withMedia
+        : _frame(message, includeMedia: false);
+    for (final entry in _peers.entries.toList()) {
+      final peer = entry.value;
+      if (peer != null) {
+        _write(entry.key, peer.mediaCapable ? withMedia : textOnly);
+      }
+    }
     _publishDelivery(id);
   }
 
@@ -1197,7 +1273,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     } else {
       _messages.insert(index, message);
     }
-    if (_messages.length > historyLimit) _messages.removeAt(0);
+    trimChatHistory(_messages, historyLimit);
     _incoming.add(message);
     _notify();
   }
@@ -1290,14 +1366,15 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     }
   }
 
-  ChatMessage createMessage(String text) {
+  ChatMessage createMessage(String text, {ChatAttachment? attachment}) {
     if (status != ChatStatus.ready) throw StateError('Chat is disconnected');
     return ChatMessage(
       id: '${++_nextRequest}',
       groupId: _groupId!,
       senderId: selfId!,
       senderName: displayName,
-      text: _string(text.trim(), maxTextLength),
+      text: attachment?.kind.label ?? _string(text.trim(), maxTextLength),
+      attachment: attachment,
       sentAt: DateTime.now().toUtc(),
     );
   }
@@ -1312,11 +1389,15 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     if (message.groupId != _groupId || message.senderId != selfId) {
       throw StateError('Message belongs to another session');
     }
-    final text = _string(message.text, maxTextLength);
+    final attachment = message.attachment;
+    if (attachment != null && !supportsMedia) {
+      throw StateError('This group host does not support attachments.');
+    }
+    final text = attachment?.kind.label ?? _string(message.text, maxTextLength);
     final requestId = _string(message.id, 16);
     _request(requestId);
     if (_isHost) {
-      _accept(_hostIdentity!, requestId, text);
+      _accept(_hostIdentity!, requestId, text, attachment: attachment);
     } else {
       final id = '$selfId:$requestId';
       if (_pending.containsKey(id)) {
@@ -1324,8 +1405,17 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
       }
       final pending = Completer<void>();
       _pending[id] = pending;
-      final acknowledged = pending.future.timeout(confirmationTimeout);
-      _write(_host!, {'type': 'send', 'id': requestId, 'text': text});
+      final acknowledged = pending.future.timeout(
+        attachment == null
+            ? confirmationTimeout
+            : confirmationTimeout + const Duration(seconds: 24),
+      );
+      _write(_host!, {
+        'type': 'send',
+        'id': requestId,
+        'text': text,
+        if (attachment != null) 'attachment': attachment.toJson(),
+      });
       try {
         await acknowledged;
       } finally {
@@ -1409,6 +1499,7 @@ class TcpMessageTransport extends ChangeNotifier implements MessageTransport {
     _peers.clear();
     _callRates.clear();
     _callRelay = false;
+    _mediaRelay = false;
     hostId = null;
     _participants.clear();
     for (final pending in _pending.values) {

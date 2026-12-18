@@ -97,6 +97,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           transport: TcpMessageTransport(
             contacts: widget.contacts,
             callCapable: defaultTargetPlatform != TargetPlatform.iOS,
+            mediaCapable: defaultTargetPlatform == TargetPlatform.android,
           ),
         );
     _calls = CallController(_chat.transport, contacts: widget.contacts)

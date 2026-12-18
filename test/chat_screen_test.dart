@@ -1,13 +1,17 @@
 import 'dart:async';
+import 'dart:typed_data' as typed;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_group_messenger/core/contacts/contact_repository.dart';
 import 'package:offline_group_messenger/core/messaging/chat_session_controller.dart';
 import 'package:offline_group_messenger/core/messaging/tcp_message_transport.dart';
+import 'package:offline_group_messenger/core/models/chat_attachment.dart';
 import 'package:offline_group_messenger/core/models/chat_message.dart';
 import 'package:offline_group_messenger/core/models/message_delivery.dart';
 import 'package:offline_group_messenger/core/models/participant.dart';
+import 'package:offline_group_messenger/features/chat/chat_media.dart';
 import 'package:offline_group_messenger/features/chat/chat_screen.dart';
 
 class FakeTransport extends TcpMessageTransport {
@@ -35,13 +39,15 @@ class FakeTransport extends TcpMessageTransport {
   @override
   Stream<ChatMessage> get incoming => events.stream;
   @override
-  ChatMessage createMessage(String text) => ChatMessage(
-    id: '${++next}',
-    groupId: 'g',
-    senderId: 'me',
-    text: text.trim(),
-    sentAt: DateTime(2026),
-  );
+  ChatMessage createMessage(String text, {ChatAttachment? attachment}) =>
+      ChatMessage(
+        id: '${++next}',
+        groupId: 'g',
+        senderId: 'me',
+        text: text.trim(),
+        attachment: attachment,
+        sentAt: DateTime(2026),
+      );
   @override
   Future<void> send(ChatMessage message) async {
     requests.add(message);
@@ -52,6 +58,7 @@ class FakeTransport extends TcpMessageTransport {
         groupId: 'g',
         senderId: 'me',
         text: message.text,
+        attachment: message.attachment,
         sentAt: DateTime(2026),
         sequence: int.parse(message.id),
       ),
@@ -79,7 +86,78 @@ class PrivateHostTransport extends FakeTransport {
   ];
 }
 
+class _MediaTransport extends FakeTransport {
+  @override
+  bool get supportsMedia => true;
+}
+
 void main() {
+  testWidgets(
+    'record, transcribe and send voice message with mocked Android media',
+    (tester) async {
+      final wav = typed.ByteData(46)
+        ..setUint32(0, 0x52494646)
+        ..setUint32(4, 38, typed.Endian.little)
+        ..setUint32(8, 0x57415645)
+        ..setUint32(12, 0x666d7420)
+        ..setUint32(16, 16, typed.Endian.little)
+        ..setUint16(20, 1, typed.Endian.little)
+        ..setUint16(22, 1, typed.Endian.little)
+        ..setUint32(24, 16000, typed.Endian.little)
+        ..setUint32(28, 32000, typed.Endian.little)
+        ..setUint16(32, 2, typed.Endian.little)
+        ..setUint16(34, 16, typed.Endian.little)
+        ..setUint32(36, 0x64617461)
+        ..setUint32(40, 2, typed.Endian.little);
+      final bytes = wav.buffer.asUint8List();
+      final calls = <String>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(chatMediaChannel, (call) async {
+        calls.add(call.method);
+        return switch (call.method) {
+          'startRecording' => null,
+          'stopRecording' => bytes,
+          'transcribe' => 'Hello from the voice message.',
+          'play' => null,
+          _ => throw MissingPluginException(call.method),
+        };
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(chatMediaChannel, null),
+      );
+      final transport = _MediaTransport()
+        ..status = ChatStatus.ready
+        ..selfId = 'me';
+      final chat = ChatSessionController(transport: transport);
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(MaterialApp(home: ChatScreen(chat: chat)));
+      await tester.tap(find.byTooltip('Record voice message'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Record'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stop recording'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Transcribe in English'));
+      await tester.tap(find.text('Transcribe in English'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hello from the voice message.'), findsOneWidget);
+      await tester.tap(find.text('Send'));
+      await tester.pumpAndSettle();
+
+      expect(
+        transport.requests.single.attachment!.transcript,
+        'Hello from the voice message.',
+      );
+      await tester.tap(find.text('Play voice message'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Show transcript'));
+      await tester.pumpAndSettle();
+      expect(find.text('Hello from the voice message.'), findsOneWidget);
+      expect(calls, ['startRecording', 'stopRecording', 'transcribe', 'play']);
+    },
+    variant: const TargetPlatformVariant({TargetPlatform.android}),
+  );
+
   testWidgets(
     'host can remove offline private member only after confirmation',
     (tester) async {

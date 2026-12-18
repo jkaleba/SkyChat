@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_group_messenger/core/contacts/contact_repository.dart';
 import 'package:offline_group_messenger/core/messaging/tcp_message_transport.dart';
+import 'package:offline_group_messenger/core/models/chat_attachment.dart';
 
 Future<void> until(bool Function() condition) async {
   final deadline = DateTime.now().add(const Duration(seconds: 5));
@@ -36,6 +38,63 @@ void main() {
     await client.connect(host: '127.0.0.1', port: host.listeningPort!);
     await until(() => client.status == ChatStatus.ready);
   }
+
+  test('large attachments replay after reconnect and retry only once', () async {
+    await join(alice);
+    await join(bob);
+    await bob.close();
+    await until(() => host.participants.length == 2);
+
+    final wav = ByteData(96_044)
+      ..setUint32(0, 0x52494646)
+      ..setUint32(4, 96_036, Endian.little)
+      ..setUint32(8, 0x57415645)
+      ..setUint32(12, 0x666d7420)
+      ..setUint32(16, 16, Endian.little)
+      ..setUint16(20, 1, Endian.little)
+      ..setUint16(22, 1, Endian.little)
+      ..setUint32(24, 16000, Endian.little)
+      ..setUint32(28, 32000, Endian.little)
+      ..setUint16(32, 2, Endian.little)
+      ..setUint16(34, 16, Endian.little)
+      ..setUint32(36, 0x64617461)
+      ..setUint32(40, 96_000, Endian.little);
+    final voice = ChatAttachment(
+      AttachmentKind.voice,
+      wav.buffer.asUint8List(),
+      transcript: 'Próba głosu\nDruga linia',
+    );
+    final request = alice.createMessage(voice.kind.label, attachment: voice);
+    await alice.send(request);
+    await alice.send(request);
+    await join(bob);
+
+    for (final transport in [host, alice, bob]) {
+      final message = transport.messages.singleWhere((m) => m.attachment != null);
+      expect(message.attachment!.hasSameContent(voice), isTrue);
+    }
+  });
+
+  test('peers without media receive a label and keep receiving text', () async {
+    final legacy = TcpMessageTransport(mediaCapable: false);
+    addTearDown(legacy.dispose);
+    await join(alice);
+    await join(legacy);
+    final bytes = Uint8List(48_000)
+      ..setAll(0, [
+        0xff, 0xd8, // JPEG start
+        0xff, 0xc0, 0, 8, 8, 0, 1, 0, 1, 1, // Frame dimensions
+      ])
+      ..[47_998] = 0xff
+      ..[47_999] = 0xd9;
+    final photo = ChatAttachment(AttachmentKind.image, bytes);
+    await alice.send(alice.createMessage(photo.kind.label, attachment: photo));
+    await legacy.sendText('Still connected');
+    final incoming = legacy.messages.singleWhere((m) => m.text == 'Photo');
+    expect(incoming.attachment, isNull);
+    expect(host.messages.any((m) => m.text == 'Still connected'), isTrue);
+    expect(legacy.supportsMedia, isFalse);
+  });
 
   test(
     'host and two clients exchange Unicode messages once with assigned identities',

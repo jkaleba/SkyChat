@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:offline_connectivity/offline_connectivity.dart';
 import 'package:offline_group_messenger/core/messaging/chat_session_controller.dart';
 import 'package:offline_group_messenger/core/messaging/tcp_message_transport.dart';
+import 'package:offline_group_messenger/core/models/chat_attachment.dart';
 import 'package:offline_group_messenger/core/models/chat_message.dart';
 
 class ControlledTransport extends TcpMessageTransport {
@@ -50,13 +51,15 @@ class ControlledTransport extends TcpMessageTransport {
   }
 
   @override
-  ChatMessage createMessage(String text) => ChatMessage(
-    id: '${requests.length + 1}',
-    groupId: group!,
-    senderId: selfId!,
-    text: text,
-    sentAt: DateTime(2026),
-  );
+  ChatMessage createMessage(String text, {ChatAttachment? attachment}) =>
+      ChatMessage(
+        id: '${requests.length + 1}',
+        groupId: group!,
+        senderId: selfId!,
+        text: text,
+        attachment: attachment,
+        sentAt: DateTime(2026),
+      );
   @override
   Future<void> send(ChatMessage message) {
     requests.add(message);
